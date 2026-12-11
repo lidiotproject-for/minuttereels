@@ -1,0 +1,794 @@
+"""중국 집계표 + 브랜드 양식 → 원가계산서 작성."""
+from __future__ import annotations
+
+import datetime as dt
+import io
+import os
+import warnings
+from dataclasses import dataclass, field
+
+import openpyxl
+from openpyxl.comments import Comment
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+
+from . import profiles, rules
+from . import template as T
+from .china import Accessory, Block, ChinaSheet
+from .prices import PriceBook, PriceHit, template_price_rows
+from .util import is_formula, is_number, merged_top_left, norm
+from .xlrows import RowMap, copy_row, insert_rows
+
+FILL_DONE = PatternFill("solid", fgColor="DDEBF7")     # 자동으로 채운 칸 (하늘색)
+FILL_EST = PatternFill("solid", fgColor="FCE4D6")      # 추정 단가 (주황)
+FILL_CHECK = PatternFill("solid", fgColor="FFFF00")    # 확인필요 (노랑)
+
+
+@dataclass
+class Options:
+    apply_reinforcement_rule: bool = True   # 보강재 기준표 나누는 값 + 1.5 여유 적용
+    color_cells: bool = True
+    keep_other_sheets: bool = False         # 다른 원가서 시트 남기기
+    ai_price_picks: dict = field(default_factory=dict)   # 부자재명 → (단가, 업체, 근거)
+
+
+@dataclass
+class Inputs:
+    style_no: str = ""
+    sample_no: str = ""
+    product_name: str = ""
+    season: str = ""
+    date: dt.date | None = None
+
+
+@dataclass
+class ReportLine:
+    level: str      # ok / est / check / warn
+    area: str
+    item: str
+    detail: str
+
+
+@dataclass
+class Result:
+    xlsx: bytes
+    filename: str
+    lines: list[ReportLine]
+    summary: dict
+
+
+# ---------------------------------------------------------------------------
+def list_brands(template_dir: str) -> list[str]:
+    out = []
+    for f in sorted(os.listdir(template_dir)):
+        if f.lower().endswith(".xlsx") and not f.startswith("~$"):
+            out.append(os.path.splitext(f)[0])
+    return out
+
+
+def load_template(template_dir: str, brand: str):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return openpyxl.load_workbook(os.path.join(template_dir, f"{brand}.xlsx"))
+
+
+def cost_sheet_names(template_dir: str, brand: str) -> list[str]:
+    wb = load_template(template_dir, brand)
+    return list(T.analyse(wb).cost_sheets.keys())
+
+
+# ---------------------------------------------------------------------------
+class Writer:
+    """칸 쓰기 + 색칠 + 보고 기록."""
+
+    def __init__(self, wb, opts: Options, lines: list[ReportLine]):
+        self.wb, self.opts, self.lines = wb, opts, lines
+
+    def put(self, sheet, row, col, value, fill=FILL_DONE, force=False):
+        ws = self.wb[sheet]
+        r, c, _, _ = merged_top_left(ws, row, col)
+        cell = ws.cell(r, c)
+        if is_formula(cell.value) and not force:
+            return False
+        cell.value = value
+        if self.opts.color_cells and fill is not None:
+            cell.fill = fill
+        return True
+
+    def clear(self, sheet, row, col):
+        ws = self.wb[sheet]
+        r, c, _, _ = merged_top_left(ws, row, col)
+        cell = ws.cell(r, c)
+        if cell.value is not None and not is_formula(cell.value):
+            cell.value = None
+
+    def flag(self, sheet, row, col, note: str):
+        ws = self.wb[sheet]
+        r, c, _, _ = merged_top_left(ws, row, col)
+        cell = ws.cell(r, c)
+        if self.opts.color_cells:
+            cell.fill = FILL_CHECK
+        try:
+            cell.comment = Comment(note, "자동작성")
+        except Exception:
+            pass
+
+    def log(self, level, area, item, detail):
+        self.lines.append(ReportLine(level, area, item, detail))
+
+
+# ---------------------------------------------------------------------------
+def _reinf_net(blk: Block, opts: Options):
+    """보강재 NET (YD 등): 기준표 적용 시 나누는 값 교체 + 가로·세로 +1.5."""
+    if opts.apply_reinforcement_rule and blk.key is not None:
+        div, _ = rules.standard_divisor(blk.key)
+        if div:
+            return blk.net(div, 1.5), div, 1.5
+    return blk.net(), blk.divisor, 0.0
+
+
+def _block_sum_ref(info, blk_t: T.YieldBlock, cs: T.CostSheet, wb) -> str | None:
+    """요척 블록 합계를 원가서에서 끌어올 수식 (같은 시트 다른 블록의 기존 연결을 본뜸)."""
+    for r in cs.rows:
+        if r.qty_input and r.qty_input[0] == "link":
+            _, s, lr, lc = r.qty_input
+            for b in info.blocks:
+                if b.sheet == s and b.layout == blk_t.layout and b.header_row <= lr <= b.region_end + 4 and b is not blk_t:
+                    off = lr - b.subtotal_row
+                    sheet_ref = f"'{s}'" if any(ch in s for ch in " ()-.") else s
+                    return f"=SUM({sheet_ref}!{get_column_letter(lc)}{blk_t.subtotal_row + off})"
+    # 본뜰 연결이 없으면: 원가서에 LOSS 칸이 있으면 NET 합계, 없으면 LOSS 포함 합계
+    ws_b = wb[blk_t.sheet]
+    has_loss = bool(cs.cols.get("loss")) and cs.cols["loss"] < (cs.cols.get("price") or 99)
+    hdr_txt = {c: norm(ws_b.cell(r, c).value) for r in (blk_t.header_row, blk_t.header_row + 1)
+               for c in range(blk_t.qty_col, blk_t.qty_col + 8) if ws_b.cell(r, c).value}
+    want = ("사용요척계",) if has_loss else ("총작업요척",)
+    col = next((c for c, t in sorted(hdr_txt.items()) if any(w in t for w in want)), None)
+    if col is None:
+        return None
+    sheet_ref = f"'{blk_t.sheet}'" if any(ch in blk_t.sheet for ch in " ()-.") else blk_t.sheet
+    return f"=SUM({sheet_ref}!{get_column_letter(col)}{blk_t.subtotal_row})"
+
+
+def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
+             price_book: PriceBook | None = None, sheet_name: str | None = None,
+             opts: Options | None = None) -> Result:
+    opts = opts or Options()
+    prof = profiles.get(brand)
+    lines: list[ReportLine] = []
+    wb = load_template(template_dir, brand)
+    info = T.analyse(wb)
+    if not info.cost_sheets:
+        raise ValueError(f"{brand}: 원가서 표(품목·단가 머리글)를 찾지 못했습니다.")
+    if sheet_name not in info.cost_sheets:
+        sheet_name = next(iter(info.cost_sheets))
+    cs = info.cost_sheets[sheet_name]
+    T.link_blocks(info, cs)
+    ws = wb[sheet_name]
+    W = Writer(wb, opts, lines)
+    cols = cs.cols
+    price_brands = prof.get("price_brands", [])
+
+    # 양식 자체 단가 (지우기 전에 기억)
+    own_prices = PriceBook()
+    own_prices.add_template_rows(brand, template_price_rows(ws, cs))
+    loss_by_kind: dict[str, float] = {}
+    for r in cs.rows:
+        if r.category == "reinforcement" and r.loss_col and r.key:
+            v = ws.cell(r.row, r.loss_col).value
+            if is_number(v):
+                loss_by_kind.setdefault(r.key.kind, float(v))
+
+    def find_price(name: str) -> PriceHit | None:
+        if name in opts.ai_price_picks:
+            p, v, why = opts.ai_price_picks[name]
+            return PriceHit(p, v or "", "ai", why, 1.0) if p else None
+        h = own_prices.lookup(name, price_brands, brand, threshold=0.8)
+        if h is None and price_book is not None:
+            h = price_book.lookup(name, price_brands, brand)
+        return h
+
+    # ------------------------------------------------------------------
+    # 1. 연결 계획: 중국 블록 → 양식 자리
+    # ------------------------------------------------------------------
+    rows_by = {r.row: r for r in cs.rows}
+    block_slots = [b for b in info.blocks]
+    used_blocks: set[int] = set()
+    used_rows: set[int] = set()
+    block_plan: list[tuple[T.YieldBlock, Block]] = []       # 요척 시트에 치수 기입
+    cell_plan: list[tuple[T.CostRow, Block, float]] = []    # 원가서 칸에 NET 기입
+    link_plan: list[tuple[T.CostRow, T.YieldBlock, str]] = []   # 빈 원자재 행에 연결 수식
+    unplaced: list[Block] = []
+
+    def linked_first(bs):
+        return sorted(bs, key=lambda b: (0 if b.linked_rows else 1, min(b.linked_rows) if b.linked_rows else b.header_row))
+
+    def take_block(kind, key=None, title=""):
+        cands = [b for b in block_slots if id(b) not in used_blocks and b.kind == kind]
+        if key is not None:
+            cands = [b for b in cands if b.key is not None and rules.keys_match(key, b.key)]
+        if kind == "fabric" and title:
+            # 제목 낱말이 겹치는 블록 우선
+            cands.sort(key=lambda b: 0 if any(w in b.title for w in title.split() if len(w) > 1) else 1)
+            return cands[0] if cands else None
+        cands = linked_first(cands)
+        return cands[0] if cands else None
+
+    def take_cell_row(pred):
+        for r in cs.rows:
+            if r.row in used_rows or not r.qty_input or r.qty_input[0] != "cell":
+                continue
+            if pred(r):
+                return r
+        return None
+
+    def unit_of(r):
+        for k in ("unit", "spec"):
+            if cols.get(k):
+                u = norm(ws.cell(r.row, cols[k]).value)
+                if u in ("SF", "S/F", "YD", "Y/D", "M", "EA"):
+                    return u
+        return ""
+
+    for blk in china.blocks:
+        if blk.kind == "reinforcement":
+            continue
+        tb = take_block(blk.kind, title=blk.title)
+        if tb is not None:
+            used_blocks.add(id(tb))
+            block_plan.append((tb, blk))
+            for rr in tb.linked_rows:
+                used_rows.add(rr)
+            if not tb.linked_rows:
+                # 원가서에 연결된 행이 없으면 빈 원자재 행에 연결
+                free = take_cell_row(lambda r: r.section == "raw" and r.category == "raw" and not r.name)
+                ref = _block_sum_ref(info, tb, cs, wb)
+                if free is not None and ref:
+                    used_rows.add(free.row)
+                    link_plan.append((free, tb, ref))
+                else:
+                    W.log("check", "원자재", blk.title, f"{tb.describe()}에 치수를 넣었지만 원가서에 연결할 빈 행이 없음 → 원가서에 직접 연결 필요")
+            continue
+        # 블록 자리가 없으면 원가서 칸에 NET 직접
+        if blk.kind == "leather":
+            r = take_cell_row(lambda r: r.category == "raw" and unit_of(r) in ("SF", "S/F")) or \
+                take_cell_row(lambda r: r.category == "raw" and r.section == "raw" and not r.name) or \
+                take_cell_row(lambda r: r.category == "raw" and r.section == "raw" and unit_of(r) not in ("YD", "Y/D", "M"))
+        elif blk.kind == "lining":
+            r = take_cell_row(lambda r: r.category == "lining")
+        else:
+            r = take_cell_row(lambda r: r.category == "raw" and unit_of(r) not in ("SF", "S/F") and r.name) or \
+                take_cell_row(lambda r: r.category == "raw")
+        if r is not None:
+            used_rows.add(r.row)
+            cell_plan.append((r, blk, blk.net() or 0))
+        else:
+            unplaced.append(blk)
+
+    # 보강재
+    reinf_new: list[tuple[Block, float]] = []
+    for blk in [b for b in china.blocks if b.kind == "reinforcement"]:
+        net, div, allow = _reinf_net(blk, opts)
+        note = f"나누는 값 {div:,.0f}" + (f", 가로·세로 +{allow}" if allow else "") if div else "나누는 값 없음"
+        if opts.apply_reinforcement_rule and blk.divisor and div and abs(div - blk.divisor) > 1:
+            note += f" (공장 {blk.divisor:,.0f} → 기준표)"
+        if rules.standard_divisor(blk.key)[0] is None:
+            note += " · 기준표에 없는 자재 → 공장 값 그대로 (확인필요)"
+        target = None
+        # (a) 키가 맞는 원가서 행 (연결 or 칸)
+        for strict in (True,):   # 규격이 다르면 억지로 넣지 않고 새 행 추가
+            for r in cs.rows:
+                if r.row in used_rows or r.category != "reinforcement" or r.key is None:
+                    continue
+                if rules.keys_match(blk.key, r.key, strict=strict):
+                    target = r
+                    break
+            if target:
+                if not strict:
+                    note += f" · 규격 다름: 양식 '{target.name}'에 넣음 (확인필요)"
+                break
+        if target is not None:
+            used_rows.add(target.row)
+            if target.qty_input and target.qty_input[0] == "link":
+                tb = next((b for b in block_slots if target.row in b.linked_rows), None)
+                if tb is not None:
+                    used_blocks.add(id(tb))
+                    block_plan.append((tb, blk))
+                    W.log("ok", "보강재", blk.title, f"{tb.describe()}에 치수 기입 (원가서 {target.row}행 '{target.name}' 연결)")
+                    continue
+            cell_plan.append((target, blk, net or 0))
+            W.log("ok" if "확인필요" not in note else "check", "보강재", blk.title,
+                  f"원가서 {target.row}행 '{target.name}' NET {net:.3f} ({note})")
+            continue
+        # (b) 키가 맞는 요척 블록(연결 없는)
+        tb = take_block("reinforcement", key=blk.key)
+        if tb is not None:
+            used_blocks.add(id(tb))
+            block_plan.append((tb, blk))
+            W.log("check", "보강재", blk.title, f"{tb.describe()}에 치수 기입 — 원가서 연결 확인필요")
+            continue
+        reinf_new.append((blk, net or 0))
+        blk._note = note  # type: ignore[attr-defined]
+
+    # ------------------------------------------------------------------
+    # 2. 부자재 자리 배정
+    # ------------------------------------------------------------------
+    acc_rows = [r for r in cs.rows if r.section != "raw" and r.category in ("accessory", "empty")
+                and r.row not in used_rows]
+    # 부자재 영역: 첫 부자재 행 ~ 마지막 부자재 행 (보강재/소모재 사이 빈 줄 제외)
+    groups_present = {r.group for r in acc_rows if r.group}
+    slots: dict[str, list[int]] = {}
+    for r in acc_rows:
+        if r.category == "empty":
+            # 빈 줄은 앞뒤가 부자재일 때만 자리로 씀
+            prev = rows_by.get(r.row - 1)
+            nxt = rows_by.get(r.row + 1)
+            if not ((prev and prev.category in ("accessory", "empty")) or (nxt and nxt.category == "accessory")):
+                continue
+        slots.setdefault(r.group or "", []).append(r.row)
+
+    def item_group(a: Accessory) -> list[str]:
+        g = rules.accessory_group(a.name)
+        if g == "zipper" and rules.zipper_or_slider(a.name) == "hardware_zip" and "hardware" in groups_present:
+            g = "hardware"
+        if groups_present:
+            # 구분 글자(지퍼/장식/웨빙)가 있는 양식: 자기 묶음 안에서만, 모자라면 그 묶음에 행 추가
+            if g in slots:
+                return [g]
+            return [x for x in ("hardware", "zipper", "webbing", "") if x in slots][:1]
+        return [""] if "" in slots else list(slots)[:1]
+
+    # 묶음별 항목 (중국 집계표 순서 유지)
+    if not slots:
+        # 부자재 자리가 아예 없는 양식: 원자재 다음 첫 행 위치에 추가
+        first_sub = min((r.row for r in cs.rows if r.section != "raw"), default=cs.last_row)
+        slots[""] = []
+        slot_anchor_default = first_sub
+    else:
+        slot_anchor_default = None
+    group_items: dict[str, list[Accessory]] = {}
+    for a in china.accessories:
+        g = item_group(a)
+        group_items.setdefault(g[0] if g else "", []).append(a)
+    overflow: dict[int, list[Accessory]] = {}       # anchor row → 추가로 필요한 줄 수만큼의 항목
+    group_anchor: dict[str, int] = {}
+    for g, items in group_items.items():
+        have = slots.get(g, [])
+        extra = len(items) - len(have)
+        if extra > 0:
+            anchor = have[-1] if have else (slot_anchor_default or ([r.row for r in acc_rows] or [cs.first_row])[-1])
+            group_anchor[g] = anchor
+            overflow.setdefault(anchor, []).extend(items[len(have):])
+
+    # 새 보강재 행: 마지막 보강재 행 뒤
+    reinf_anchor = max((r.row for r in cs.rows if r.category == "reinforcement"), default=None)
+    if reinf_anchor is None:
+        reinf_anchor = max((r.row for r in cs.rows if r.category in ("accessory", "empty")), default=cs.last_row - 1)
+
+    # 요척 블록 칸 부족
+    block_inserts = []
+    for tb, blk in block_plan:
+        need = len(blk.parts) - tb.capacity
+        if need > 0:
+            block_inserts.append((tb, need))
+
+    # ------------------------------------------------------------------
+    # 3. 행 삽입 (아래쪽부터)
+    # ------------------------------------------------------------------
+    rmap = RowMap()
+    ins_ops = []   # (sheet, idx, n, style_row)
+    # 묶음 마지막 행 '앞'에 넣어야 병합 글자·SUM 범위가 함께 늘어난다
+    for anchor, items in overflow.items():
+        ins_ops.append((sheet_name, anchor, len(items), anchor))
+    if reinf_new:
+        ins_ops.append((sheet_name, reinf_anchor, len(reinf_new), reinf_anchor))
+    for tb, need in block_inserts:
+        ins_ops.append((tb.sheet, tb.data_end, need, tb.data_end))
+    # 같은 위치 삽입은 합침
+    merged: dict[tuple, list] = {}
+    for s, idx, n, st in ins_ops:
+        key = (s, idx)
+        if key in merged:
+            merged[key][0] += n
+        else:
+            merged[key] = [n, st]
+    order = sorted(merged.items(), key=lambda kv: (kv[0][0], -kv[0][1]))
+    for (s, idx), (n, st) in order:
+        insert_rows(wb, wb[s], idx, n, style_row=st)
+        rmap.add(s, idx, n)
+        W.log("ok", "행 삽입", s, f"{idx}행 앞에 {n}줄 추가 (수식·서식 복사)")
+
+    def R(sheet, row):
+        return rmap(sheet, row)
+
+    # 같은 앵커에 부자재·보강재가 함께 들어갈 때 순서: 부자재 먼저
+    new_rows_cursor: dict[tuple, int] = {}
+
+    def new_row(sheet, anchor):
+        k = new_rows_cursor.get((sheet, anchor), 0)
+        new_rows_cursor[(sheet, anchor)] = k + 1
+        # 삽입된 줄은 원래 anchor 자리부터 (anchor 행은 그 아래로 밀림)
+        n_here = merged.get((sheet, anchor), [0])[0]
+        return R(sheet, anchor) - n_here + k
+
+    # ------------------------------------------------------------------
+    # 4. 머리 정보
+    # ------------------------------------------------------------------
+    hdr = dict(cs.header_cells)
+    for f, addr in prof.get("header", {}).items():
+        c = openpyxl.utils.cell.coordinate_from_string(addr)
+        hdr[f] = (c[1], openpyxl.utils.column_index_from_string(c[0]))
+    values = {
+        "style": inputs.style_no,
+        "sample": inputs.sample_no,
+        "name": inputs.product_name or china.product_name,
+        "date": inputs.date or dt.date.today(),
+        "season": inputs.season,
+    }
+    for f, (r, c) in hdr.items():
+        v = values.get(f)
+        if v in (None, ""):
+            if f in ("style", "sample"):
+                W.clear(sheet_name, r, c)     # 이전 제품 번호는 지움 (모르면 공란)
+            continue
+        if f == "date":
+            v = dt.datetime.combine(v, dt.time())
+        W.put(sheet_name, r, c, v)
+    # 요척 시트 머리 (스타일/제품코드)
+    for s in {b.sheet for b in info.blocks}:
+        wss = wb[s]
+        for row in wss.iter_rows(min_row=1, max_row=8):
+            for cell in row:
+                t = norm(cell.value)
+                if t in ("스타일", "스타일NO.", "스타일NO", "DESIGNNO#") and inputs.style_no:
+                    _, _, ec, _ = merged_top_left(wss, cell.row, cell.column)
+                    tgt = wss.cell(cell.row, ec + 1)
+                    if tgt.value in (None, ""):
+                        W.put(s, cell.row, ec + 1, inputs.style_no)
+                elif t == "품명" and (inputs.product_name or china.product_name):
+                    W.put(s, cell.row, cell.column + 1, inputs.product_name or china.product_name)
+
+    # ------------------------------------------------------------------
+    # 5. 요척 블록 채우기 / 비우기
+    # ------------------------------------------------------------------
+    filled_blocks = {id(tb) for tb, _ in block_plan}
+    extra_by_block = {id(tb): need for tb, need in block_inserts}
+    for tb in info.blocks:
+        wss = wb[tb.sheet]
+        start = R(tb.sheet, tb.data_start)
+        end = R(tb.sheet, tb.data_end) + extra_by_block.get(id(tb), 0)
+        # 기존 치수 지우기
+        for r in range(start, end + 1):
+            for c in (tb.name_col, tb.w_col, tb.h_col, tb.qty_col):
+                W.clear(tb.sheet, r, c)
+        if id(tb) not in filled_blocks:
+            continue
+    for tb, blk in block_plan:
+        start = R(tb.sheet, tb.data_start)
+        for i, p in enumerate(blk.parts):
+            r = start + i
+            if i > 0:
+                _ensure_row_formulas(wb[tb.sheet], start, r, tb)
+            W.put(tb.sheet, r, tb.name_col, p.name)
+            W.put(tb.sheet, r, tb.w_col, p.w)
+            W.put(tb.sheet, r, tb.h_col, p.h)
+            W.put(tb.sheet, r, tb.qty_col, p.qty)
+        if blk.kind != "reinforcement":
+            W.log("ok", {"leather": "가죽", "lining": "안감", "fabric": "원단"}.get(blk.kind, blk.kind), blk.title,
+                  f"{tb.describe()}에 {len(blk.parts)}개 부위 기입 (공장 NET {blk.net() or 0:.3f} {blk.unit})")
+        for rr in (tb.linked_rows if blk.kind != "reinforcement" else []):
+            cr = rows_by[rr]
+            W.flag(sheet_name, R(sheet_name, rr), cols["name"],
+                   f"중국 집계표 '{blk.title}' 요척 연결됨. 자재명·업체·단가가 이번 제품과 맞는지 확인")
+            W.log("check", "원자재명", cr.name or cr.label, f"원가서 {R(sheet_name, rr)}행: 이전 제품 자재명/단가 그대로 → 확인필요")
+
+    for free_row, tb, ref in link_plan:
+        r = R(sheet_name, free_row.row)
+        qc = free_row.qty_input[1]
+        W.put(sheet_name, r, qc, ref, force=True)
+        blk = next(b for t, b in block_plan if t is tb)
+        W.put(sheet_name, r, cols["name"], blk.title, fill=FILL_CHECK)
+        W.log("check", "원자재", blk.title, f"원가서 {r}행에 {ref} 연결 — 자재명·업체·단가 입력 필요")
+
+    for tb in info.blocks:
+        if id(tb) in filled_blocks:
+            continue
+        for rr in tb.linked_rows:
+            cr = rows_by[rr]
+            if tb.kind == "reinforcement" or cr.category == "reinforcement":
+                W.log("ok", "보강재", cr.name or tb.title, f"이번 제품에 없음 → {tb.describe()} 비움")
+                continue
+            W.flag(sheet_name, R(sheet_name, rr), cols["name"], "중국 집계표에 이 자재가 없어 요척을 비웠습니다.")
+            W.log("check", "원자재", cr.name or cr.label or tb.title, f"중국 집계표에 해당 자재 없음 → {tb.describe()} 비움, 원가서 {R(sheet_name, rr)}행 0")
+
+    # ------------------------------------------------------------------
+    # 6. 원가서 칸 (NET 직접)
+    # ------------------------------------------------------------------
+    for r, blk, net in cell_plan:
+        row = R(sheet_name, r.row)
+        qc = r.qty_input[1]
+        W.put(sheet_name, row, qc, round(net, 3))
+        if blk.kind != "reinforcement" and not r.name:
+            W.put(sheet_name, row, cols["name"], blk.title, fill=FILL_CHECK)
+            ucol = cols.get("unit") or cols.get("spec")
+            if ucol:
+                W.put(sheet_name, row, ucol, "SF" if blk.kind == "leather" else (blk.unit or "YD"))
+        if blk.kind != "reinforcement":
+            W.flag(sheet_name, row, cols["name"], f"중국 '{blk.title}' NET {net:.3f} 기입. 자재명·단가 확인")
+            W.log("check", "원자재", blk.title, f"원가서 {row}행 '{r.name}' NET {net:.3f} (자재명·단가 확인필요)")
+        elif cols.get("unit") and blk.unit:
+            cur = norm(ws.cell(row, cols["unit"]).value)
+            if cur and cur != norm(blk.unit) and not is_formula(ws.cell(row, cols["unit"]).value):
+                W.flag(sheet_name, row, cols["unit"], f"양식 단위 {cur}, 중국 계산 단위 {blk.unit}")
+                W.log("check", "보강재", blk.title, f"단위 다름: 양식 {cur} / 계산 {blk.unit} → 확인필요")
+
+    # 매칭 안 된 원자재·보강재 칸 비우기
+    for r in cs.rows:
+        if r.row in used_rows or not r.qty_input or r.qty_input[0] != "cell":
+            continue
+        if r.category in ("reinforcement", "raw", "lining"):
+            row = R(sheet_name, r.row)
+            v = ws.cell(row, r.qty_input[1]).value
+            if v not in (None, "", 0):
+                W.clear(sheet_name, row, r.qty_input[1])
+                if r.category != "reinforcement":
+                    W.flag(sheet_name, row, cols["name"], "중국 집계표에 대응 자재가 없어 소요량을 비웠습니다.")
+                    W.log("check", "원자재", r.name, f"원가서 {row}행 소요량 비움 (대응 자재 없음)")
+                else:
+                    W.log("ok", "보강재", r.name, f"이번 제품에 없음 → {row}행 소요량 비움")
+
+    # 새 보강재 행
+    for blk, net in reinf_new:
+        row = new_row(sheet_name, reinf_anchor)
+        _strip_links(ws, row)
+        _clear_row_inputs(W, ws, sheet_name, row, cols)
+        W.put(sheet_name, row, cols["name"], blk.title)
+        if cols.get("vendor"):
+            W.put(sheet_name, row, cols["vendor"], "중국")
+        if cols.get("unit"):
+            W.put(sheet_name, row, cols["unit"], blk.unit or "YD")
+        qc = _row_qty_col(ws, row, cs)
+        if qc:
+            W.put(sheet_name, row, qc, round(net, 3))
+        lc = _row_loss_col(ws, row, cs)
+        if lc:
+            loss = loss_by_kind.get(blk.key.kind) if blk.key else None
+            if loss is None:
+                loss = rules.standard_divisor(blk.key)[1] if blk.key else None
+            if loss is None:
+                loss = blk.loss
+            if loss is not None:
+                W.put(sheet_name, row, lc, loss)
+        hit = find_price(blk.title)
+        _put_price(W, sheet_name, row, cols, hit, blk.title)
+        W.log("check", "보강재", blk.title, f"양식에 없는 보강재 → {row}행 새로 추가, NET {net:.3f} ({getattr(blk, '_note', '')})")
+
+    # ------------------------------------------------------------------
+    # 7. 부자재
+    # ------------------------------------------------------------------
+    for g in set(slots) | set(group_items):
+        items = group_items.get(g, [])
+        rows_final = sorted(R(sheet_name, r) for r in slots.get(g, []))
+        if g in group_anchor:
+            anchor = group_anchor[g]
+            n_new = len(items) - len(slots.get(g, []))
+            rows_final = sorted(rows_final + [new_row(sheet_name, anchor) for _ in range(n_new)])
+            W.log("ok", "행 삽입", {"zipper": "지퍼", "hardware": "장식", "webbing": "웨빙"}.get(g, "부자재"),
+                  f"부자재 칸이 모자라 {n_new}줄 추가")
+        for i, row in enumerate(rows_final):
+            if i < len(items):
+                a = items[i]
+                _write_accessory(W, ws, sheet_name, row, cols, cs, a, find_price(a.name), brand)
+            else:
+                _clear_row_inputs(W, ws, sheet_name, row, cols)
+
+    for blk in unplaced:
+        W.log("warn", "미배치", blk.title, f"양식에 넣을 자리를 찾지 못함 (공장 NET {blk.net() or 0:.3f} {blk.unit}) → 직접 입력 필요")
+    for w in china.warnings:
+        W.log("warn", "중국 집계표", "", w)
+
+    # ------------------------------------------------------------------
+    # 8. 다른 원가서 시트 정리 + 확인 시트
+    # ------------------------------------------------------------------
+    if not opts.keep_other_sheets:
+        for name in list(info.cost_sheets):
+            if name != sheet_name:
+                del wb[name]
+    wb.active = wb.sheetnames.index(sheet_name)
+    _add_report_sheet(wb, lines, china, brand, sheet_name, inputs)
+    try:
+        wb.calculation.fullCalcOnLoad = True
+    except Exception:
+        pass
+
+    _quote_sheet_refs(wb)
+    bio = io.BytesIO()
+    wb.save(bio)
+    fn_base = inputs.style_no or inputs.sample_no or inputs.product_name or china.product_name or "원가계산서"
+    filename = f"{_safe(fn_base)}_{_safe(brand)}_원가계산서.xlsx"
+    summary = {
+        "brand": brand, "sheet": sheet_name,
+        "blocks": len(block_plan), "cells": len(cell_plan), "accessories": len(china.accessories),
+        "check": sum(1 for l in lines if l.level in ("check", "warn")),
+        "est": sum(1 for l in lines if l.level == "est"),
+    }
+    return Result(bio.getvalue(), filename, lines, summary)
+
+
+# ---------------------------------------------------------------------------
+def _safe(s: str) -> str:
+    return "".join(ch for ch in str(s).strip() if ch not in '\\/:*?"<>|').replace(" ", "_")[:60]
+
+
+def _ensure_row_formulas(ws, src_row, dst_row, tb: T.YieldBlock):
+    """요척 블록 새 줄에 첫 줄의 수식·고정 글자(CM 등)가 없으면 복사."""
+    from openpyxl.formula.translate import Translator
+    for c in range(max(1, tb.name_col), tb.qty_col + 8):
+        s = ws.cell(src_row, c)
+        d = ws.cell(dst_row, c)
+        if d.value not in (None, ""):
+            continue
+        if is_formula(s.value):
+            try:
+                d.value = Translator(s.value, origin=s.coordinate).translate_formula(d.coordinate)
+            except Exception:
+                pass
+        elif isinstance(s.value, str) and c not in (tb.name_col, tb.w_col, tb.h_col, tb.qty_col) and norm(s.value) in ("CM",):
+            d.value = s.value
+
+
+def _row_qty_col(ws, row, cs):
+    tmp = T.CostRow(row, "sub", "", "")
+    T._resolve_qty(ws, tmp, cs.cols)
+    return tmp.qty_input[1] if tmp.qty_input and tmp.qty_input[0] == "cell" else None
+
+
+def _row_loss_col(ws, row, cs):
+    tmp = T.CostRow(row, "sub", "", "")
+    T._resolve_qty(ws, tmp, cs.cols)
+    return tmp.loss_col
+
+
+def _clear_row_inputs(W: Writer, ws, sheet, row, cols, keep_fill=True):
+    for k in ("name", "vendor", "color", "spec", "unit", "qty", "net", "loss", "price", "note"):
+        c = cols.get(k)
+        if c:
+            W.clear(sheet, row, c)
+    # NET/LOSS 보조 칸 (M/N, O/P 등) 도 비움
+    tmp_q = _row_qty_col(ws, row, type("X", (), {"cols": cols})())
+    if tmp_q:
+        W.clear(sheet, row, tmp_q)
+    lc = _row_loss_col(ws, row, type("X", (), {"cols": cols})())
+    if lc:
+        W.clear(sheet, row, lc)
+
+
+def _put_price(W: Writer, sheet, row, cols, hit: PriceHit | None, name: str):
+    pc = cols.get("price")
+    if not pc:
+        return
+    if hit and hit.price:
+        W.put(sheet, row, pc, hit.price, fill=FILL_EST)
+        try:
+            W.wb[sheet].cell(row, pc).comment = Comment(f"추정 단가: {hit.describe()}", "자동작성")
+        except Exception:
+            pass
+        W.log("est", "단가", name, f"{hit.price:,.0f}원 ← {hit.describe()}")
+    else:
+        W.flag(sheet, row, pc, "단가를 찾지 못했습니다. 직접 입력해 주세요.")
+        W.log("check", "단가", name, "단가 못 찾음 → 공란 (확인필요)")
+
+
+def _write_accessory(W: Writer, ws, sheet, row, cols, cs, a: Accessory, hit: PriceHit | None, brand: str = ""):
+    _clear_row_inputs(W, ws, sheet, row, cols)
+    W.put(sheet, row, cols["name"], a.name)
+    if cols.get("color"):
+        W.put(sheet, row, cols["color"], a.color)
+    elif cols.get("note") and a.color:
+        W.put(sheet, row, cols["note"], a.color)
+    if cols.get("unit"):
+        W.put(sheet, row, cols["unit"], a.unit)
+    if cols.get("spec"):
+        sz = sorted(rules.size_tokens(a.name))
+        if sz:
+            W.put(sheet, row, cols["spec"], sz[0].replace("MM", "mm"))
+    if cols.get("vendor"):
+        same_brand = hit is not None and hit.source == f"template:{brand}" and hit.vendor
+        W.put(sheet, row, cols["vendor"], hit.vendor if same_brand else "중국")
+    qc = _row_qty_col(ws, row, cs)
+    if qc and a.qty is not None:
+        W.put(sheet, row, qc, a.qty)
+    if a.price:
+        hit = PriceHit(a.price, "", "중국 집계표", a.name, 1.0)
+    _put_price(W, sheet, row, cols, hit, a.name)
+    if a.note and cols.get("note"):
+        W.put(sheet, row, cols["note"], a.note)
+
+
+def _add_report_sheet(wb, lines, china, brand, sheet_name, inputs):
+    name = "자동작성_확인"
+    if name in wb.sheetnames:
+        del wb[name]
+    ws = wb.create_sheet(name)
+    ws["A1"] = "원가계산서 자동작성 결과"
+    ws["A1"].font = Font(bold=True, size=14)
+    ws["A2"] = f"브랜드: {brand} / 시트: {sheet_name} / 품번: {inputs.style_no} / 중국 집계표: {china.source_name} ({china.product_name})"
+    ws["A3"] = "색 표시: 하늘색=자동 기입, 주황=추정 단가(근거는 메모), 노랑=확인필요"
+    hdr = ["구분", "분류", "항목", "내용"]
+    for i, h in enumerate(hdr, 1):
+        c = ws.cell(5, i, h)
+        c.font = Font(bold=True)
+        c.fill = PatternFill("solid", fgColor="D9D9D9")
+    level_name = {"ok": "완료", "est": "추정", "check": "확인필요", "warn": "주의"}
+    order = {"warn": 0, "check": 1, "est": 2, "ok": 3}
+    for i, l in enumerate(sorted(lines, key=lambda x: order.get(x.level, 9)), 6):
+        ws.cell(i, 1, level_name.get(l.level, l.level))
+        ws.cell(i, 2, l.area)
+        ws.cell(i, 3, l.item)
+        ws.cell(i, 4, l.detail).alignment = Alignment(wrap_text=True)
+        if l.level in ("check", "warn"):
+            ws.cell(i, 1).fill = FILL_CHECK
+        elif l.level == "est":
+            ws.cell(i, 1).fill = FILL_EST
+    ws.column_dimensions["A"].width = 10
+    ws.column_dimensions["B"].width = 12
+    ws.column_dimensions["C"].width = 28
+    ws.column_dimensions["D"].width = 90
+
+
+def _quote_sheet_refs(wb):
+    """원단.안감!G23 처럼 특수문자가 있는 시트 참조에 따옴표: 엑셀·리브레오피스 모두 정상."""
+    import re
+    names = [n for n in wb.sheetnames if re.search(r"[^0-9A-Za-z_가-힣]", n)]
+    if not names:
+        return
+    pats = [(re.compile(r"(?<!['\w.])" + re.escape(n) + r"!"), f"'{n}'!") for n in sorted(names, key=len, reverse=True)]
+    for ws in wb.worksheets:
+        for row in ws.iter_rows():
+            for c in row:
+                v = c.value
+                if isinstance(v, str) and v.startswith("=") and "!" in v:
+                    for p, rep in pats:
+                        v = p.sub(rep, v)
+                    c.value = v
+
+
+def _strip_links(ws, row):
+    """새로 끼운 행에 복사된 다른 시트 참조 수식(요척 연결)은 지운다."""
+    for c in range(1, ws.max_column + 1):
+        v = ws.cell(row, c).value
+        if is_formula(v) and "!" in v:
+            ws.cell(row, c).value = None
+
+
+# ---------------------------------------------------------------------------
+def price_preview(china: ChinaSheet, template_dir: str, brand: str, price_book: PriceBook | None,
+                  sheet_name: str | None = None):
+    """부자재·새 보강재별 단가 찾기 결과 미리보기 (UI 와 AI 단가 고르기용).
+    반환: [{name, unit, color, qty, hit(PriceHit|None), candidates:[{id,name,price,vendor,source,score}]}]"""
+    prof = profiles.get(brand)
+    wb = load_template(template_dir, brand)
+    info = T.analyse(wb)
+    if not info.cost_sheets:
+        return []
+    sheet_name = sheet_name if sheet_name in info.cost_sheets else next(iter(info.cost_sheets))
+    cs = info.cost_sheets[sheet_name]
+    own = PriceBook()
+    own.add_template_rows(brand, template_price_rows(wb[sheet_name], cs))
+    pb = prof.get("price_brands", [])
+    out, cid = [], 0
+    names = [(a.name, a.unit, a.color, a.qty) for a in china.accessories]
+    names += [(b.title, b.unit, "", None) for b in china.blocks if b.kind == "reinforcement"]
+    for name, unit, color, qty in names:
+        hit = own.lookup(name, pb, brand, threshold=0.8) or (price_book.lookup(name, pb, brand) if price_book else None)
+        cands = []
+        for book in (own, price_book):
+            if book is None:
+                continue
+            for s, e in book.candidates(name, pb, brand, limit=6):
+                cid += 1
+                cands.append({"id": cid, "name": e.name, "price": e.price, "vendor": e.vendor,
+                              "source": "단가표" if e.source == "erp" else e.source.replace("template:", "양식:"),
+                              "score": round(s, 2)})
+        out.append({"name": name, "unit": unit, "color": color, "qty": qty, "hit": hit, "candidates": cands[:8]})
+    return out

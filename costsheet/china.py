@@ -1,0 +1,161 @@
+"""중국 공장 자재집계표(单用量表格) 읽기.
+
+블록 구조 (소요량_작업규칙_학습정리.md 4장):
+    제목행   A=자재명  B='규 격'  H='소계'   I=SUM(F..)
+    +1행     A='세부명' …          H=나누는 값  I='NET'  J=NET
+    +2행     (데이터)              H='LOSS'  I=로스율  J=LOSS
+    +3행     (데이터)              H='소요량' I=소요량  J=단위
+아래쪽 부자재 표: A='품명' B='색상' C='단위' D='소요량' E='단가'
+"""
+from __future__ import annotations
+
+import io
+from dataclasses import dataclass, field
+
+import openpyxl
+
+from . import rules
+from .util import eval_simple, is_number, norm, to_float
+
+
+@dataclass
+class Part:
+    name: str
+    w: float
+    h: float
+    qty: float
+
+    @property
+    def area(self) -> float:
+        return self.w * self.h * self.qty
+
+
+@dataclass
+class Block:
+    title: str
+    divisor: float | None
+    loss: float | None
+    unit: str
+    parts: list[Part] = field(default_factory=list)
+    row: int = 0                      # 원본 제목 행 (보고용)
+    kind: str = ""                    # leather / lining / fabric / reinforcement
+    key: rules.MatKey | None = None   # 보강재 키
+
+    @property
+    def total_area(self) -> float:
+        return sum(p.area for p in self.parts)
+
+    def net(self, divisor: float | None = None, allowance: float = 0.0) -> float | None:
+        d = divisor or self.divisor
+        if not d:
+            return None
+        area = sum((p.w + allowance) * (p.h + allowance) * p.qty for p in self.parts)
+        return area / d
+
+
+@dataclass
+class Accessory:
+    name: str
+    color: str
+    unit: str
+    qty: float | None
+    price: float | None
+    note: str = ""
+    row: int = 0
+
+
+@dataclass
+class ChinaSheet:
+    product_name: str = ""
+    design_no: str = ""
+    date: str = ""
+    blocks: list[Block] = field(default_factory=list)
+    accessories: list[Accessory] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    source_name: str = ""
+
+
+def classify_block(b: Block) -> None:
+    t = b.title or ""
+    key = rules.material_key(t)
+    if b.divisor and abs(b.divisor - 929) < 1 or norm(b.unit) in ("SF", "S/F") or rules.has_any(t, ["가죽", "레더", "스웨이드"]):
+        b.kind = "leather"
+    elif rules.has_any(t, rules.LINING_WORDS):
+        b.kind = "lining"
+    elif key is not None:
+        b.kind = "reinforcement"
+        b.key = key
+    else:
+        b.kind = "fabric"
+
+
+def _header_value(ws, label_words) -> str:
+    for row in ws.iter_rows(min_row=1, max_row=8):
+        for c in row:
+            if c.value and any(w in norm(c.value) for w in label_words):
+                for k in range(1, 4):
+                    v = ws.cell(c.row, c.column + k).value
+                    if v not in (None, ""):
+                        return str(v).strip()
+    return ""
+
+
+def parse(src, filename: str = "") -> ChinaSheet:
+    """src: 파일 경로 또는 bytes."""
+    if isinstance(src, (bytes, bytearray)):
+        src = io.BytesIO(src)
+    wb = openpyxl.load_workbook(src, data_only=False)
+    ws = wb.worksheets[0]
+    out = ChinaSheet(source_name=filename)
+    out.product_name = _header_value(ws, ["품명", "品名"])
+    out.design_no = _header_value(ws, ["DESIGNNO", "款号"])
+    out.date = _header_value(ws, ["작성일"])
+
+    max_row = ws.max_row
+    titles = [r for r in range(1, max_row + 1) if norm(ws.cell(r, 2).value) in ("규격", "规格") and ws.cell(r, 1).value]
+    acc_header = None
+    for r in range(1, max_row + 1):
+        a, b = norm(ws.cell(r, 1).value), norm(ws.cell(r, 2).value)
+        if a in ("품명", "品名") and b in ("색상", "颜色"):
+            acc_header = r
+            break
+
+    for i, tr in enumerate(titles):
+        nxt = titles[i + 1] if i + 1 < len(titles) else (acc_header or max_row + 1)
+        divisor = eval_simple(ws.cell(tr + 1, 8).value)
+        loss = to_float(ws.cell(tr + 2, 9).value)
+        unit = str(ws.cell(tr + 3, 10).value or "").strip()
+        blk = Block(title=str(ws.cell(tr, 1).value).strip(), divisor=divisor, loss=loss, unit=unit, row=tr)
+        for r in range(tr + 2, nxt):
+            name = ws.cell(r, 1).value
+            w, h, q = ws.cell(r, 3).value, ws.cell(r, 4).value, ws.cell(r, 5).value
+            if norm(name) in ("세부명", "소계"):
+                continue
+            if not (is_number(w) and is_number(h)):
+                if name and str(name).strip():
+                    out.warnings.append(f"{blk.title} {r}행 '{name}': 가로/세로 숫자 없음 → 제외")
+                continue
+            q = float(q) if is_number(q) else 1.0
+            blk.parts.append(Part(str(name or "").strip(), float(w), float(h), q))
+        if divisor is None:
+            out.warnings.append(f"{blk.title}: 나누는 값을 읽지 못함 (H{tr + 1})")
+        classify_block(blk)
+        if blk.parts:
+            out.blocks.append(blk)
+
+    if acc_header:
+        for r in range(acc_header + 1, max_row + 1):
+            name = ws.cell(r, 1).value
+            if not name or not str(name).strip():
+                continue
+            note = ws.cell(r, 6).value
+            out.accessories.append(Accessory(
+                name=str(name).strip(),
+                color=str(ws.cell(r, 2).value or "").strip(),
+                unit=str(ws.cell(r, 3).value or "").strip(),
+                qty=to_float(ws.cell(r, 4).value),
+                price=to_float(ws.cell(r, 5).value),
+                note=str(note).strip() if note else "",
+                row=r,
+            ))
+    return out

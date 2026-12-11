@@ -1,0 +1,14 @@
+# 회사 자료(원가·단가·거래처)는 공개 저장소에 올리지 않는다
+data/
+output/
+*.xlsx
+*.xls
+!costsheet/**/*.xlsx
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.streamlit/secrets.toml
+.env
