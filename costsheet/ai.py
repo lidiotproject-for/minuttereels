@@ -21,10 +21,12 @@ def available() -> tuple[bool, str]:
     import os
     if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
         return True, ""
-    cfg = os.path.join(os.path.expanduser("~"), ".config", "anthropic")
-    if os.path.isdir(cfg):
+    dirs = [os.environ.get("ANTHROPIC_CONFIG_DIR", ""),
+            os.path.join(os.path.expanduser("~"), ".config", "anthropic"),
+            os.path.join(os.environ.get("APPDATA", ""), "Anthropic") if os.environ.get("APPDATA") else ""]
+    if any(d and os.path.isdir(os.path.join(d, "credentials")) for d in dirs):
         return True, ""
-    return False, "Claude 인증 정보가 없습니다. 'ant auth login' 을 실행하거나 ANTHROPIC_API_KEY 를 설정하세요."
+    return False, "Claude 인증 정보가 없습니다. ANTHROPIC_API_KEY 를 설정하거나 'ant auth login' 을 실행한 뒤 프로그램을 다시 켜세요. (README 참고)"
 
 
 def _call(system: str, user: str, schema: dict, effort: str = "medium") -> dict:
