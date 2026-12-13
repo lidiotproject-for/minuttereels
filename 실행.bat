@@ -1,23 +1,16 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-if not exist .venv (
-  echo [처음 실행] 프로그램 설치 중...
-  set "PY="
-  py -3.13 --version >nul 2>&1 && set "PY=py -3.13"
-  if not defined PY py -3 --version >nul 2>&1 && set "PY=py -3"
-  if not defined PY python --version >nul 2>&1 && set "PY=python"
-  if not defined PY (
-    echo Python 이 없습니다. 터미널에서  winget install -e --id Python.Python.3.13  실행 후 다시 시도하세요.
+if not exist .venv\Scripts\python.exe (
+  echo [처음 실행] 설치를 먼저 진행합니다...
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\install.ps1"
+  if errorlevel 1 (
     pause
     exit /b 1
   )
-  call %%PY%% -m venv .venv || (pause & exit /b 1)
-  .venv\Scripts\python -m pip install --upgrade pip
-  .venv\Scripts\python -m pip install -r requirements.txt || (pause & exit /b 1)
 )
 if not exist data\templates (
-  echo data\templates 폴더에 브랜드 양식을 넣어 주세요. README.md 참고
+  echo data\templates 폴더에 브랜드 양식을 넣어 주세요. 설치가이드 참고
   pause
   exit /b 1
 )
