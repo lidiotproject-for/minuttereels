@@ -23,14 +23,12 @@
 - **AI로 못 찾은 단가 고르기**: 규칙으로 못 찾은 부자재 단가를 Claude 가 후보 중에서 고르고 근거를 표시 (주황색 '추정'으로만 들어감)
 - **AI 검토 받기**: 완성된 원가서를 보고 이상한 점(단위, 빠진 자재 등)을 짚어 줌
 
-Claude 인증이 있어야 동작합니다 (없어도 나머지 기능은 모두 동작):
+Claude API 키가 있어야 동작합니다 (없어도 나머지 기능은 모두 동작):
 
-```
-ant auth login   # 또는 ANTHROPIC_API_KEY 환경변수 설정
-```
+1. https://platform.claude.com 가입·로그인 → Billing 에서 크레딧 충전 → API Keys 에서 키 만들기 (`sk-ant-...`)
+2. 프로그램 왼쪽 **AI 도우미** 칸에 키를 붙여 넣고 **키 저장** — 이 PC에만 저장됩니다 (`%APPDATA%\CostSheet\api_key.txt`, 프로그램 폴더 밖)
 
-> Claude Code 를 같은 PC에서 쓰는 경우: Claude Code 가 자기 `/login` 이 만료됐다고 경고하면 먼저 `/login` 을 다시 하세요.
-> 그러지 않으면 Claude Code 가 이 로그인으로 바꿔 쓰면서 대화 내용이 Console 조직으로 청구될 수 있습니다.
+환경변수 `ANTHROPIC_API_KEY` 나 `ant auth login` 으로 설정해도 됩니다.
 
 ## 설치·실행 (윈도우)
 

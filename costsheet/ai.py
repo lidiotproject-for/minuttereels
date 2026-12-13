@@ -13,26 +13,64 @@ import json
 MODEL = "claude-opus-5-5"
 
 
+def _key_file() -> str:
+    """사용자 PC에만 저장되는 API 키 파일 (프로그램 폴더 밖이라 zip·GitHub 에 섞이지 않음)."""
+    import os
+    base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "CostSheet", "api_key.txt")
+
+
+def saved_key() -> str:
+    import os
+    try:
+        with open(_key_file(), encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def save_key(key: str) -> None:
+    import os
+    path = _key_file()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(key.strip())
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def delete_key() -> None:
+    import os
+    try:
+        os.remove(_key_file())
+    except OSError:
+        pass
+
+
 def available() -> tuple[bool, str]:
     try:
         import anthropic
     except ImportError:
         return False, "anthropic 패키지가 설치되지 않았습니다."
     import os
-    if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
+    if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN") or saved_key():
         return True, ""
     dirs = [os.environ.get("ANTHROPIC_CONFIG_DIR", ""),
             os.path.join(os.path.expanduser("~"), ".config", "anthropic"),
             os.path.join(os.environ.get("APPDATA", ""), "Anthropic") if os.environ.get("APPDATA") else ""]
     if any(d and os.path.isdir(os.path.join(d, "credentials")) for d in dirs):
         return True, ""
-    return False, "Claude 인증 정보가 없습니다. ANTHROPIC_API_KEY 를 설정하거나 'ant auth login' 을 실행한 뒤 프로그램을 다시 켜세요. (README 참고)"
+    return False, "Claude API 키가 없습니다. 아래 칸에 키를 넣고 저장하세요."
 
 
 def _call(system: str, user: str, schema: dict, effort: str = "medium") -> dict:
     import anthropic
 
-    client = anthropic.Anthropic()
+    import os
+    key = saved_key() if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")) else ""
+    client = anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
     resp = client.beta.messages.create(
         model=MODEL,
         max_tokens=16000,

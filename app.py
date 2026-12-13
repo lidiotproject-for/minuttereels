@@ -63,8 +63,19 @@ with st.sidebar:
     st.subheader("AI 도우미 (Claude)")
     if ai_ok:
         st.success("사용 가능")
+        if ai.saved_key() and st.button("저장된 API 키 지우기"):
+            ai.delete_key()
+            st.rerun()
     else:
         st.info(ai_msg)
+        new_key = st.text_input("API 키 (sk-ant-...)", type="password",
+                                help="platform.claude.com → API Keys 에서 만든 키. 이 PC에만 저장됩니다.")
+        if st.button("키 저장"):
+            if new_key.strip().startswith("sk-ant-"):
+                ai.save_key(new_key)
+                st.rerun()
+            else:
+                st.error("키는 sk-ant- 로 시작해야 합니다.")
 
 book = load_price_book(TEMPLATE_DIR, PRICE_FILE, file_stamp(TEMPLATE_DIR, PRICE_FILE))
 
