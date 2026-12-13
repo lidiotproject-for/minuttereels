@@ -99,7 +99,7 @@ for b in cn.blocks:
     rows.append({
         "자재": b.title, "종류": KIND_KO.get(b.kind, b.kind), "부위 수": len(b.parts),
         "공장 나누는 값": round(b.divisor or 0, 1), "공장 NET": round(b.net() or 0, 3),
-        "기준표 NET": round(net_std, 3) if net_std else None, "단위": b.unit,
+        "기준표 NET": f"{net_std:.3f}".rstrip("0").rstrip(".") if net_std else "", "단위": b.unit,
     })
 edited_blocks = st.data_editor(
     pd.DataFrame(rows), hide_index=True, use_container_width=True,
@@ -154,9 +154,9 @@ for p in preview:
     pk = picks.get(p["name"])
     prev_rows.append({
         "자재": p["name"],
-        "규칙 단가": h.price if h else None,
+        "규칙 단가": f"{h.price:,.2f}".rstrip("0").rstrip(".") if h and h.price is not None else "",
         "근거": h.describe() if h else "못 찾음",
-        "AI 단가": (pk["candidate"]["price"] if pk and pk["candidate"] else None) if pk else None,
+        "AI 단가": f'{pk["candidate"]["price"]:,.2f}'.rstrip("0").rstrip(".") if pk and pk["candidate"] and pk["candidate"].get("price") is not None else "",
         "AI 근거": (f"{pk['candidate']['name']} — {pk['reason']}" if pk and pk["candidate"] else (pk["reason"] if pk else "")),
     })
 st.dataframe(pd.DataFrame(prev_rows), hide_index=True, use_container_width=True)
