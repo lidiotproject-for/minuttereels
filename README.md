@@ -34,7 +34,7 @@ ant auth login   # 또는 ANTHROPIC_API_KEY 환경변수 설정
 
 ## 설치·실행 (윈도우)
 
-1. [Python 3.11 이상](https://www.python.org/downloads/) 설치 (설치 때 "Add python.exe to PATH" 체크)
+1. Python 3.13 설치 — 터미널에서 `winget install -e --id Python.Python.3.13` (또는 python.org 에서 받아 "Add python.exe to PATH" 체크)
 2. (권장) [LibreOffice](https://www.libreoffice.org/) 설치 — 계산값 저장용
 3. 이 폴더에 `data` 폴더를 아래처럼 만들기
 4. `실행.bat` 더블클릭 → 처음엔 필요한 패키지를 설치하고, 브라우저가 열립니다 (http://localhost:8501)
