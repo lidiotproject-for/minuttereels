@@ -133,6 +133,27 @@ with st.expander(f"부자재 {len(cn.accessories)}개 (고칠 수 있음)", expa
                                 float(r["단가"]) if pd.notna(r["단가"]) else None, str(r["비고"] or ""))
                       for _, r in acc_edit.iterrows() if str(r["품명"] or "").strip() and str(r["품명"]) != "None"]
 
+# 제품 사진 -------------------------------------------------------------------
+st.markdown("**제품 사진** — 원가서 오른쪽 위 사진 자리에 들어갑니다 (양식에 있던 이전 제품 사진은 지워짐)")
+from costsheet import photo as photo_mod
+if st.session_state.get("thumbs_for") != st.session_state.upload_name:
+    st.session_state.thumbs = [p.thumbnail() for p in cn.photos]
+    st.session_state.thumbs_for = st.session_state.upload_name
+guess = photo_mod.product_index(cn.photos)
+if cn.photos:
+    tcols = st.columns(6)
+    for i, th in enumerate(st.session_state.thumbs[:6]):
+        tcols[i].image(th, caption=f"사진 {i + 1}" + (" (제품 사진으로 추정)" if i == guess else ""), width=150)
+photo_choices = [f"사진 {i + 1}" for i in range(len(cn.photos))] + ["다른 사진 올리기", "사진 넣지 않음"]
+pc = st.radio("넣을 사진", photo_choices, index=guess if guess is not None else len(photo_choices) - 2,
+              horizontal=True, key="photo_choice")
+photo_upload = None
+if pc == "다른 사진 올리기":
+    photo_upload = st.file_uploader("사진 파일 (jpg, png)", type=["jpg", "jpeg", "png"], key="photo_upload")
+photo_fill = st.radio("사진 맞추기", ["전체 보이기", "크게 (가장자리 잘라서 채우기)"], horizontal=True, key="photo_fit") != "전체 보이기"
+if not cn.photos:
+    st.caption("소요량 파일에 사진이 없습니다. '다른 사진 올리기'로 넣을 수 있습니다.")
+
 # ---------------------------------------------------------------------------
 st.subheader("② 브랜드 · 품번")
 brands = G.list_brands(TEMPLATE_DIR)
@@ -194,7 +215,14 @@ if st.button("📥 원가계산서 만들기", type="primary", disabled=not styl
             c = pk.get("candidate")
             if c:
                 ai_price_picks[name] = (c["price"], "", f"AI: {c['name']} ({c['source']})")
-    opts = G.Options(apply_reinforcement_rule=opt_rule, color_cells=opt_color, ai_price_picks=ai_price_picks)
+    if pc == "사진 넣지 않음":
+        p_mode, p_idx, p_data = "none", None, None
+    elif pc == "다른 사진 올리기":
+        p_mode, p_idx, p_data = ("custom", None, photo_upload.getvalue()) if photo_upload else ("none", None, None)
+    else:
+        p_mode, p_idx, p_data = "china", photo_choices.index(pc), None
+    opts = G.Options(apply_reinforcement_rule=opt_rule, color_cells=opt_color, ai_price_picks=ai_price_picks,
+                     photo_mode=p_mode, photo_index=p_idx, photo_data=p_data, photo_fill=photo_fill)
     inputs = G.Inputs(style_no=style_no.strip(), sample_no=sample_no.strip(), product_name=product_name.strip(),
                       season=season.strip(), date=date)
     with st.spinner("작성 중…"):

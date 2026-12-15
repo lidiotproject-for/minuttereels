@@ -30,6 +30,7 @@ Streamlit 웹 화면(한국어), 윈도우 PC에서 `설치.bat` → `실행.bat
 | `costsheet/rules.py` | 보강재 기준표(나누는 값·LOSS), 자재 키, 재질 충돌(메탈↔나일론, 1WAY↔2WAY) |
 | `costsheet/prices.py` | 단가 찾기: 같은 브랜드 양식 → 다른 양식 → ERP 단가표. 유사도 0.72 이상 |
 | `costsheet/profiles.py` | 브랜드 표시 이름, 단가표 브랜드명, 머리글 위치 예외 |
+| `costsheet/photo.py` | 제품 사진: 소요량 파일 그림 추출(맨 위 = 제품 추정), 원가서 머리글 위 가장 오른쪽 그림(=제품 사진, 왼쪽은 로고)을 테두리 틀 안에 비율 유지로 교체 |
 | `costsheet/xlrows.py` | 행 삽입(수식·병합·높이·이미지·조건부서식 이동) |
 | `costsheet/recalc.py` | LibreOffice headless 재계산 |
 | `costsheet/ai.py` | Claude API: 단가 고르기·검토. 모델 `claude-opus-5-5`, structured output, 서버측 fallback. 키는 `%APPDATA%\CostSheet\api_key.txt` 또는 `ANTHROPIC_API_KEY` |
@@ -55,6 +56,7 @@ python scripts/make_package.py  # 배포 zip → output/
 - 업체명은 같은 브랜드 양식에서 찾은 경우만, 아니면 "중국".
 - 시트 참조는 `'원단.안감'!G23` 처럼 따옴표 (LibreOffice #NAME? 방지).
 - 공임·마진·임가공비는 양식 값 그대로.
+- 양식의 이전 제품 사진은 항상 지운다. 넣을 사진이 없으면 확인필요로 기록.
 
 ## 상태 (2026-12-13)
 - 16개 브랜드 생성·재계산 검증 완료, 웹 화면 E2E 확인. AI 기능은 실제 키로 미검증.

@@ -30,6 +30,10 @@ class Options:
     color_cells: bool = True
     keep_other_sheets: bool = False         # 다른 원가서 시트 남기기
     ai_price_picks: dict = field(default_factory=dict)   # 부자재명 → (단가, 업체, 근거)
+    photo_mode: str = "china"        # china: 소요량 파일 사진 / custom: photo_data / none: 사진 없음 / keep: 양식 사진 그대로
+    photo_index: int | None = None   # china 일 때 몇 번째 사진 (None = 맨 위)
+    photo_data: bytes | None = None  # custom 일 때 이미지
+    photo_fill: bool = False         # True: 사진 자리에 꽉 차게(가장자리 잘림)
 
 
 @dataclass
@@ -588,6 +592,11 @@ def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
         W.log("warn", "중국 집계표", "", w)
 
     # ------------------------------------------------------------------
+    # 7-1. 제품 사진
+    # ------------------------------------------------------------------
+    _place_photo(W, ws, cs, china, opts)
+
+    # ------------------------------------------------------------------
     # 8. 다른 원가서 시트 정리 + 확인 시트
     # ------------------------------------------------------------------
     if not opts.keep_other_sheets:
@@ -703,6 +712,35 @@ def _write_accessory(W: Writer, ws, sheet, row, cols, cs, a: Accessory, hit: Pri
     _put_price(W, sheet, row, cols, hit, a.name)
     if a.note and cols.get("note"):
         W.put(sheet, row, cols["note"], a.note)
+
+
+def _place_photo(W, ws, cs, china, opts):
+    from . import photo as P
+    if opts.photo_mode == "keep":
+        return
+    data, src = None, ""
+    if opts.photo_mode == "custom" and opts.photo_data:
+        data, src = opts.photo_data, "직접 올린 사진"
+    elif opts.photo_mode == "china" and china.photos:
+        idx = opts.photo_index if opts.photo_index is not None else P.product_index(china.photos)
+        if idx is not None and 0 <= idx < len(china.photos):
+            data, src = china.photos[idx].data, f"소요량 파일 사진 {idx + 1}"
+    slot = P.find_slot(ws, cs.header_row)
+    if slot is None:
+        if data:
+            W.log("check", "사진", "", "양식에서 사진 자리를 찾지 못해 넣지 않음 → 직접 넣어 주세요")
+        return
+    try:
+        ok = P.replace(ws, slot, data, fill=opts.photo_fill)
+    except Exception as e:
+        W.log("check", "사진", "", f"사진을 넣지 못함 ({e}) → 직접 넣어 주세요")
+        return
+    if data and ok:
+        W.log("ok", "사진", src, "양식의 이전 제품 사진을 이 사진으로 교체")
+    elif data:
+        W.log("check", "사진", "", "사진 자리 크기를 알 수 없어 이전 사진만 지움 → 직접 넣어 주세요")
+    else:
+        W.log("check", "사진", "", "넣을 사진이 없어 양식의 이전 제품 사진을 지움 → 사진 넣어 주세요")
 
 
 def _add_report_sheet(wb, lines, china, brand, sheet_name, inputs):

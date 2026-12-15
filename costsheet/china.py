@@ -73,6 +73,7 @@ class ChinaSheet:
     accessories: list[Accessory] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     source_name: str = ""
+    photos: list = field(default_factory=list)      # photo.Photo, 위쪽부터
 
 
 def classify_block(b: Block) -> None:
@@ -107,6 +108,11 @@ def parse(src, filename: str = "") -> ChinaSheet:
     wb = openpyxl.load_workbook(src, data_only=False)
     ws = wb.worksheets[0]
     out = ChinaSheet(source_name=filename)
+    try:
+        from . import photo as _photo
+        out.photos = _photo.extract(ws)
+    except Exception as e:  # 사진 문제로 전체가 멈추지 않게
+        out.warnings.append(f"사진을 읽지 못함: {e}")
     out.product_name = _header_value(ws, ["품명", "品名"])
     out.design_no = _header_value(ws, ["DESIGNNO", "款号"])
     out.date = _header_value(ws, ["작성일"])
