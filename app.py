@@ -26,8 +26,13 @@ st.set_page_config(page_title="원가계산서 자동 작성", page_icon="📄",
 
 
 @st.cache_resource(show_spinner="단가 자료 읽는 중…")
-def load_price_book(template_dir: str, price_file: str, _stamp: float):
+def load_price_book(template_dir: str, price_file: str, stamp: float):
     return prices.build_global_book(template_dir, price_file if os.path.exists(price_file) else None)
+
+
+@st.cache_data(show_spinner=False)
+def sheet_names_cached(template_dir: str, brand: str, stamp: float):
+    return G.cost_sheet_names(template_dir, brand)
 
 
 def file_stamp(*paths):
@@ -164,7 +169,7 @@ st.subheader("② 브랜드 · 품번")
 brands = G.list_brands(TEMPLATE_DIR)
 cA, cB = st.columns(2)
 brand = cA.selectbox("브랜드", brands, format_func=lambda b: profiles.get(b)["display"])
-sheets = G.cost_sheet_names(TEMPLATE_DIR, brand)
+sheets = sheet_names_cached(TEMPLATE_DIR, brand, file_stamp(os.path.join(TEMPLATE_DIR, f"{brand}.xlsx")))
 sheet = cB.selectbox("기준 원가서 시트", sheets, help="양식에 원가서 시트가 여러 개면 기준으로 쓸 시트를 고르세요.") if len(sheets) > 1 else (sheets[0] if sheets else None)
 
 c1, c2, c3 = st.columns(3)

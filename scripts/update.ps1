@@ -12,7 +12,7 @@ try {
     try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
     $local = '0.0.0'
     if (Test-Path 'VERSION') { $local = (Get-Content 'VERSION' -Raw).Trim() }
-    $resp = Invoke-WebRequest -UseBasicParsing -TimeoutSec 8 "https://raw.githubusercontent.com/$Repo/refs/heads/$Branch/VERSION"
+    $resp = Invoke-WebRequest -UseBasicParsing -TimeoutSec 4 "https://raw.githubusercontent.com/$Repo/refs/heads/$Branch/VERSION"
     $remote = $resp.Content
     if ($remote -is [byte[]]) { $remote = [Text.Encoding]::UTF8.GetString($remote) }
     $remote = "$remote".Trim()
