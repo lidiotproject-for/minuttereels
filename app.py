@@ -47,6 +47,11 @@ st.caption("중국 소요량 파일(자재집계표) → 브랜드별 원가계�
 
 with st.sidebar:
     st.header("설정")
+    try:
+        _ver = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "VERSION"), encoding="utf-8").read().strip()
+        st.caption(f"프로그램 버전 v{_ver} (실행할 때 자동 업데이트)")
+    except OSError:
+        pass
     if not os.path.isdir(TEMPLATE_DIR) or not G.list_brands(TEMPLATE_DIR):
         st.error(f"브랜드 양식 폴더가 비어 있습니다:\n{TEMPLATE_DIR}")
         st.stop()

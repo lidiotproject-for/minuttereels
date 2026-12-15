@@ -86,6 +86,7 @@ if ($LASTEXITCODE -ne 0) {
     Say '부품 설치 실패 — 인터넷 연결을 확인하고 설치.bat 을 다시 실행하세요.' Red
     exit 1
 }
+Set-Content -Path '.venv\requirements.sha256' -Value (Get-FileHash 'requirements.txt' -Algorithm SHA256).Hash -Encoding ASCII
 Say '완료' Green
 
 if (-not (Test-Path 'data\templates')) {

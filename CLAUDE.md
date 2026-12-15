@@ -35,6 +35,8 @@ Streamlit 웹 화면(한국어), 윈도우 PC에서 `설치.bat` → `실행.bat
 | `costsheet/recalc.py` | LibreOffice headless 재계산 |
 | `costsheet/ai.py` | Claude API: 단가 고르기·검토. 모델 `claude-opus-5-5`, structured output, 서버측 fallback. 키는 `%APPDATA%\CostSheet\api_key.txt` 또는 `ANTHROPIC_API_KEY` |
 | `scripts/install.ps1` | 설치.bat 이 실행: Python 3.13(winget)·LibreOffice(선택)·.venv·바탕화면 바로가기 |
+| `scripts/run.ps1` · `update.ps1` | 실행.bat(고정, 바꾸지 말 것) → run.ps1: 자동 업데이트 → 부품 확인 → streamlit. update.ps1 은 GitHub 개발 브랜치의 `VERSION` 이 더 높을 때만 zip 받아 교체(`_backup` 보관, data·output·.venv 제외) |
+| `VERSION` | **배포 스위치.** 이 숫자를 올려 push 하면 설치된 PC 가 다음 실행 때 업데이트됨. 테스트 통과 후에만 올릴 것 |
 | `scripts/make_package.py` | 배포 zip 생성 (data 포함, 로컬 전용) |
 
 ## 실행·테스트
