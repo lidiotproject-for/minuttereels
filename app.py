@@ -24,6 +24,35 @@ TEMPLATE_DIR = os.path.join(DATA, "templates")
 PRICE_FILE = os.path.join(DATA, "원부자재단가표.xlsx")
 OUT_DIR = os.path.join(BASE, "output")
 
+
+def desktop_dir() -> str | None:
+    """윈도우 바탕화면 폴더 (OneDrive 로 옮겨진 바탕화면도 찾음)."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
+            p = os.path.expandvars(winreg.QueryValueEx(k, "Desktop")[0])
+            if os.path.isdir(p):
+                return p
+    except Exception:
+        pass
+    p = os.path.join(os.path.expanduser("~"), "Desktop")
+    return p if os.path.isdir(p) else None
+
+
+def save_dir() -> str:
+    d = desktop_dir()
+    return os.path.join(d, "원가계산서 결과") if d else OUT_DIR
+
+
+def free_path(folder: str, filename: str) -> str:
+    """같은 이름 파일이 있으면 덮어쓰지 않고 (2), (3) … 을 붙인다."""
+    base, ext = os.path.splitext(filename)
+    path, n = os.path.join(folder, filename), 2
+    while os.path.exists(path):
+        path, n = os.path.join(folder, f"{base} ({n}){ext}"), n + 1
+    return path
+
 KIND_KO = {"leather": "가죽", "lining": "안감", "fabric": "원단", "reinforcement": "보강재"}
 KO_KIND = {v: k for k, v in KIND_KO.items()}
 
@@ -62,6 +91,7 @@ with st.sidebar:
         st.caption(f"프로그램 버전 v{_ver} (실행할 때 자동 업데이트)")
     except OSError:
         pass
+    st.caption(f"완성 파일 저장: {save_dir()}")
     if not os.path.isdir(TEMPLATE_DIR) or not G.list_brands(TEMPLATE_DIR):
         st.error(f"브랜드 양식 폴더가 비어 있습니다:\n{TEMPLATE_DIR}")
         st.stop()
@@ -243,14 +273,17 @@ if st.button("📥 원가계산서 만들기", type="primary", disabled=not styl
     with st.spinner("작성 중…"):
         res = G.generate(cn, TEMPLATE_DIR, brand, inputs, book, sheet, opts)
         data, msg = (recalc.recalc_xlsx(res.xlsx) if opt_recalc else (res.xlsx, "엑셀에서 열면 자동 계산됩니다."))
-    os.makedirs(OUT_DIR, exist_ok=True)
-    out_path = os.path.join(OUT_DIR, res.filename)
-    try:
-        with open(out_path, "wb") as f:
-            f.write(data)
-        saved = out_path
-    except PermissionError:
-        saved = None
+    saved = None
+    for folder in (save_dir(), OUT_DIR):
+        try:
+            os.makedirs(folder, exist_ok=True)
+            out_path = free_path(folder, res.filename)
+            with open(out_path, "wb") as f:
+                f.write(data)
+            saved = out_path
+            break
+        except OSError:
+            continue
     st.session_state.result = (res, data, msg, saved)
     st.session_state.pop("review", None)
 if not style_no.strip():
@@ -259,7 +292,9 @@ if not style_no.strip():
 if "result" in st.session_state:
     res, data, msg, saved = st.session_state.result
     st.success(f"완성: {res.filename}")
-    st.caption(msg + (f" · 저장 위치: {saved}" if saved else " · output 폴더에 같은 이름 파일이 열려 있어 저장하지 못했습니다 (아래 버튼으로 받으세요)."))
+    st.caption(msg + (f" · 저장 위치: {saved}" if saved else " · 파일을 저장하지 못했습니다 (아래 버튼으로 받으세요)."))
+    if saved and hasattr(os, "startfile") and st.button("📂 저장 폴더 열기"):
+        os.startfile(os.path.dirname(saved))
     st.download_button("⬇️ 엑셀 받기", data, file_name=res.filename,
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary")
     c1, c2, c3 = st.columns(3)
