@@ -46,5 +46,20 @@ if (-not (Test-Path 'data\templates')) {
 
 # 4. 실행
 Write-Host '잠시 후 브라우저에서 http://localhost:8501 이 열립니다. 끝내려면 이 창을 닫으세요.'
-Start-Process -WindowStyle Hidden -FilePath 'cmd.exe' -ArgumentList '/c timeout /t 5 >nul & start http://localhost:8501'
+# 크롬이 있으면 크롬으로, 없으면 기본 브라우저로 연다
+$chrome = $null
+foreach ($k in @('HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe',
+                 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe')) {
+    try { $v = (Get-ItemProperty -Path $k -ErrorAction Stop).'(default)'; if ($v -and (Test-Path $v)) { $chrome = $v; break } } catch {}
+}
+if (-not $chrome) {
+    foreach ($c in @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
+                     "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",
+                     "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe")) {
+        if ($c -and (Test-Path $c)) { $chrome = $c; break }
+    }
+}
+if ($chrome) { $open = 'start "" "' + $chrome + '" http://localhost:8501' }
+else { $open = 'start http://localhost:8501'; Write-Host '(크롬이 없어 기본 브라우저로 엽니다)' }
+Start-Process -WindowStyle Hidden -FilePath 'cmd.exe' -ArgumentList ('/c timeout /t 5 >nul & ' + $open)
 & $py -m streamlit run app.py --server.headless true --browser.gatherUsageStats false
