@@ -12,6 +12,11 @@ import streamlit as st
 
 from costsheet import ai, china as china_mod, generator as G, prices, profiles, recalc, rules
 from costsheet.china import Accessory
+import costsheet as _engine
+if (not hasattr(_engine, "read_version")) or _engine.LOADED_VERSION != _engine.read_version():
+    # 실행 중에 프로그램 파일이 바뀜 → 계산 부분은 예전 것이 메모리에 남아 있음
+    st.warning("프로그램이 새 버전으로 바뀌었습니다. **검은 창을 닫고 바탕화면 아이콘으로 다시 켜 주세요.**")
+    st.stop()
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "data")

@@ -4,3 +4,19 @@
 """
 
 __version__ = "0.1.0"
+
+import os as _os
+
+
+def read_version() -> str:
+    """프로그램 폴더의 VERSION 파일 (없으면 빈 문자열)."""
+    try:
+        p = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), "VERSION")
+        with open(p, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+# 프로그램이 켜질 때 읽힌 버전. 실행 중에 파일을 덮어쓰면 화면(app.py)과 달라진다.
+LOADED_VERSION = read_version()
