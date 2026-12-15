@@ -96,18 +96,7 @@ if (-not (Test-Path 'data\templates')) {
 
 # ---------------------------------------------------------------- 4. 바로가기
 Step 4 '바탕화면 바로가기 만들기'
-try {
-    $desk = [Environment]::GetFolderPath('Desktop')
-    $ws = New-Object -ComObject WScript.Shell
-    $lnk = $ws.CreateShortcut((Join-Path $desk '원가계산서 자동작성.lnk'))
-    $lnk.TargetPath = Join-Path $Root '실행.bat'
-    $lnk.WorkingDirectory = $Root
-    $lnk.IconLocation = "$env:SystemRoot\System32\shell32.dll,70"
-    $lnk.Save()
-    Say "바탕화면에 '원가계산서 자동작성' 아이콘을 만들었습니다." Green
-} catch {
-    Say '바로가기를 만들지 못했습니다 (실행.bat 을 직접 더블클릭해도 됩니다).' Yellow
-}
+& (Join-Path $PSScriptRoot 'shortcut.ps1')
 
 Say ''
 Say '=============================================' Green

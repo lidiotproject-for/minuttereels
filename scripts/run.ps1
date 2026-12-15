@@ -39,6 +39,9 @@ if ($old -ne $hash) {
     else { Write-Host '부품 업데이트 실패 — 인터넷 연결을 확인하세요. 지금 상태로 실행합니다.' -ForegroundColor Yellow }
 }
 
+# 바탕화면 '작지생성' 아이콘 확인 (없거나 예전 이름이면 새로 만듦)
+& (Join-Path $PSScriptRoot 'shortcut.ps1') -Quiet | Out-Host
+
 if (-not (Test-Path 'data\templates')) {
     Write-Host 'data\templates 폴더에 브랜드 양식을 넣어 주세요 (설치가이드 참고).' -ForegroundColor Red
     exit 1
