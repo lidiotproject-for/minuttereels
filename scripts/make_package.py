@@ -7,6 +7,7 @@
 - data/문서/*.pdf 는 zip 맨 위로 꺼내 둠 (설치가이드 등)
 - .venv, output, 키 파일은 넣지 않음
 결과: output/원가계산서_프로그램_전체(자료포함).zip
+  --handoff: .git 까지 넣은 output/원가계산서_개발인수인계.zip (다른 PC 에서 이어서 개발)
 """
 import os
 import subprocess
@@ -37,5 +38,23 @@ def main() -> str:
     return out
 
 
+def handoff() -> str:
+    """다른 PC에서 Claude 로 이어서 수정할 수 있는 인수인계 zip (.git 포함, 회사 자료 포함)."""
+    os.chdir(ROOT)
+    out = os.path.join("output", "원가계산서_개발인수인계.zip")
+    tmp = main()
+    with zipfile.ZipFile(tmp) as src, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for i in src.infolist():
+            z.writestr(i, src.read(i.filename))
+        for base, _, names in os.walk(".git"):
+            if os.path.normpath(base).split(os.sep)[:2] == [".git", "logs"]:
+                continue
+            for n in names:
+                p = os.path.join(base, n)
+                z.write(p, f"{TOP}/{p.replace(os.sep, '/')}")
+    return out
+
+
 if __name__ == "__main__":
-    print(main())
+    import sys
+    print(handoff() if "--handoff" in sys.argv else main())

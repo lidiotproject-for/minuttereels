@@ -37,7 +37,7 @@ Streamlit 웹 화면(한국어), 윈도우 PC에서 `설치.bat` → `실행.bat
 | `scripts/install.ps1` | 설치.bat 이 실행: Python 3.13(winget)·LibreOffice(선택)·.venv·바탕화면 바로가기 |
 | `scripts/run.ps1` · `update.ps1` | 실행.bat(고정, 바꾸지 말 것) → run.ps1: 자동 업데이트 → 부품 확인 → streamlit. update.ps1 은 GitHub 개발 브랜치의 `VERSION` 이 더 높을 때만 zip 받아 교체(`_backup` 보관, data·output·.venv 제외) |
 | `VERSION` | **배포 스위치.** 이 숫자를 올려 push 하면 설치된 PC 가 다음 실행 때 업데이트됨. 테스트 통과 후에만 올릴 것 |
-| `scripts/make_package.py` | 배포 zip 생성 (data 포함, 로컬 전용) |
+| `scripts/make_package.py` | 배포 zip 생성 (data 포함, 로컬 전용). `--handoff` = .git 포함 개발 인수인계 zip (`이어서_작업하기.md` 참고) |
 
 ## 실행·테스트
 ```
@@ -60,9 +60,12 @@ python scripts/make_package.py  # 배포 zip → output/
 - 공임·마진·임가공비는 양식 값 그대로.
 - 양식의 이전 제품 사진은 항상 지운다. 넣을 사진이 없으면 확인필요로 기록.
 
-## 상태 (2026-12-13)
+## 상태 (2026-12-22, VERSION 1.1.5)
 - 16개 브랜드 생성·재계산 검증 완료, 웹 화면 E2E 확인. AI 기능은 실제 키로 미검증.
-- 설치.bat 은 윈도우 실기 미검증 (PowerShell 문법·Python 탐색만 확인).
+- 설치·자동 업데이트·작지생성 아이콘·크롬 열기·바탕화면 저장은 윈도우 실기 미검증 (pwsh 문법·흐름만 확인).
+  사용자 PC 에서 설치는 되어 사용 중 (사진 단계 오류 → 재실행 안내로 해결).
+- 상세 경과·시행착오: `data/학습자료/원가계산서_프로그램_학습정리.md` 10장, 대화 전체: `data/학습자료/개발_대화기록.md`.
+- 설치 zip 을 다시 만들 때 한글 파일명(설치.bat·실행.bat)이 빠지지 않게 `git -c core.quotepath=off ls-files -z` 사용, 만든 뒤 목록 확인.
 - 다음 할 일: 실제 소요량 파일로 브랜드별 결과 검토 → 규칙 보정, 단가표에 없는 부자재 단가 정리,
-  사내 서버 배포 검토, 다른 형식 소요량 파일(PDF·사진) 읽기(AI).
+  아이콘 그림(사용자가 그림 주면), 다른 형식 소요량 파일(PDF·사진) 읽기(AI).
 - 개발 브랜치: `claude/brand-cost-sheet-automation-vf4car` (main 없음). PR 은 요청 시에만.
