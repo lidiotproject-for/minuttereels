@@ -31,7 +31,7 @@ Streamlit 웹 화면(한국어), 윈도우 PC에서 `설치.bat` → `실행.bat
 | `costsheet/prices.py` | 단가 찾기: 같은 브랜드 양식 → 다른 양식 → ERP 단가표. 유사도 0.72 이상 |
 | `costsheet/profiles.py` | 브랜드 표시 이름, 단가표 브랜드명, 머리글 위치 예외 |
 | `costsheet/photo.py` | 제품 사진: 소요량 파일 그림 추출(맨 위 = 제품 추정), 원가서 머리글 위 가장 오른쪽 그림(=제품 사진, 왼쪽은 로고)을 테두리 틀 안에 비율 유지로 교체 |
-| `costsheet/simplify.py` | 부자재 이름 간소화(사용자 형식): `고발포 1T`, `철오링 10*2T`, `타원왈자비조 38mm`, `웨빙 30mm`. 도금(사틴·가랑까지 적힌 그대로)은 원가서 **비고** 칸. 업체명 등 빼는 말은 `data/간소화_빼는말.txt`(회사 자료, 커밋 금지). 못 줄이면 원래 이름 그대로 |
+| `costsheet/simplify.py` | 부자재 이름 간소화(사용자 형식): `S/L 0.4`(T 없음), `고발포 1T`, `철오링 10*2T`(두께는 뒤+T), `타원왈자비조 38mm`, `웨빙 30mm`. 도금(사틴·가랑까지 적힌 그대로)은 원가서 **비고** 칸. 업체명 등 빼는 말은 `data/간소화_빼는말.txt`(회사 자료, 커밋 금지). 못 줄이면 원래 이름 그대로 |
 | `costsheet/xlrows.py` | 행 삽입(수식·병합·높이·이미지·조건부서식 이동) |
 | `costsheet/recalc.py` | LibreOffice headless 재계산 |
 | `costsheet/ai.py` | Claude API: 단가 고르기·검토. 모델 `claude-opus-5-5`, structured output, 서버측 fallback. 키는 `%APPDATA%\CostSheet\api_key.txt` 또는 `ANTHROPIC_API_KEY` |

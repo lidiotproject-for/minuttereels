@@ -84,22 +84,24 @@ def _strip_plating(s: str) -> str:
     return " ".join(toks)
 
 
-def _num(t: str) -> str:
-    """두께: '1' → '1T', '0.40' → '0.4T', '1.25' → '1.25T'."""
+def _num(t: str, with_t: bool = False) -> str:
+    """두께: S/L 등은 '0.4', '1.0' (T 없이). 고발포만 '1T', '1.25T' (사용자 지정)."""
     try:
         f = float(t)
     except ValueError:
         return t
-    return (str(int(f)) if f == int(f) else f"{f:g}") + "T"
+    if with_t:
+        return (str(int(f)) if f == int(f) else f"{f:g}") + "T"
+    return f"{f:.1f}" if f == int(f) else f"{f:g}"
 
 
-def _thick(s: str) -> str:
+def _thick(s: str, with_t: bool = False) -> str:
     """두께: 0.4mm, 1T, 1.0T, 0.6 … (인치·가로세로 숫자는 제외)."""
     s2 = re.sub(r"\d+\s*(인치|\")", " ", s)
     m = re.search(r"(\d+(?:\.\d+)?)\s*(?:mm|MM|T|t)(?![a-zA-Z])", s2)
     if not m:
         m = re.search(r"(?<![\d*])(\d\.\d+)(?![\d*])", s2)
-    return _num(m.group(1)) if m else ""
+    return _num(m.group(1), with_t) if m else ""
 
 
 def _size(s: str) -> str:
@@ -160,7 +162,7 @@ def _reinforcement(s: str) -> str:
                 return f"{std} {m.group(1)}mm" if m else std
             if std in ("K530", "K520", "420D", "210D", "옥스포드", "보루"):
                 return std
-            t = _thick(s)
+            t = _thick(s, with_t=(std == "고발포"))
             return f"{std} {t}" if t else std
     return ""
 
@@ -253,8 +255,21 @@ def _size_text(s: str) -> str:
             continue
         if not re.search(r"(mm|T)$", t) and "*" not in t:
             t += "mm"
-        return t
+        return _order_size(t)
     return ""
+
+
+def _order_size(t: str) -> str:
+    """'2*10' → '10*2T', '10*3' → '10*3T': 두께(3 이하)는 뒤로, T 붙임. 이미 T·mm 있거나 셋이면 그대로."""
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\*(\d+(?:\.\d+)?)", t)
+    if not m:
+        return t
+    a, b = float(m.group(1)), float(m.group(2))
+    if a <= 3 < b:
+        return f"{m.group(2)}*{m.group(1)}T"
+    if b <= 3 < a:
+        return f"{m.group(1)}*{m.group(2)}T"
+    return t
 
 
 def _deco(s: str) -> str:
