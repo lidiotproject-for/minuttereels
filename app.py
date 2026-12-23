@@ -232,13 +232,21 @@ for p in preview:
     h = p["hit"]
     pk = picks.get(p["name"])
     prev_rows.append({
+        "구분": p.get("origin", "중국") if p.get("is_acc") else "중국 (보강재)",
         "자재": p["name"],
         "규칙 단가": f"{h.price:,.2f}".rstrip("0").rstrip(".") if h and h.price is not None else "",
         "근거": h.describe() if h else "못 찾음",
         "AI 단가": f'{pk["candidate"]["price"]:,.2f}'.rstrip("0").rstrip(".") if pk and pk["candidate"] and pk["candidate"].get("price") is not None else "",
         "AI 근거": (f"{pk['candidate']['name']} — {pk['reason']}" if pk and pk["candidate"] else (pk["reason"] if pk else "")),
     })
-st.dataframe(pd.DataFrame(prev_rows), hide_index=True, use_container_width=True)
+st.caption("**구분**: 중국 자재 / 국내 자재. 자동으로 정한 값이 틀리면 칸을 눌러 바꾸세요. "
+           "(자동: 같은 브랜드 양식에서 국내 업체로 쓰던 자재면 국내, 아니면 중국)")
+prev_edit = st.data_editor(
+    pd.DataFrame(prev_rows), hide_index=True, use_container_width=True, key=f"prev_editor_{hash(key_prev)}",
+    column_config={"구분": st.column_config.SelectboxColumn(options=["중국", "국내", "중국 (보강재)"], width="small")},
+    disabled=["자재", "규칙 단가", "근거", "AI 단가", "AI 근거"],
+)
+origins = {r["자재"]: r["구분"] for _, r in prev_edit.iterrows() if r["구분"] in ("중국", "국내")}
 missing = [p for p in preview if p["hit"] is None]
 cA, cB = st.columns([1, 3])
 if cA.button(f"🤖 AI로 못 찾은 단가 고르기 ({len(missing)}개)", disabled=not (ai_ok and missing)):
@@ -270,7 +278,7 @@ if st.button("📥 원가계산서 만들기", type="primary", disabled=not styl
         p_mode, p_idx, p_data = "china", photo_choices.index(pc), None
     opts = G.Options(apply_reinforcement_rule=opt_rule, color_cells=opt_color, ai_price_picks=ai_price_picks,
                      photo_mode=p_mode, photo_index=p_idx, photo_data=p_data, photo_fill=photo_fill,
-                     simple_names=opt_simple)
+                     simple_names=opt_simple, origins=origins)
     inputs = G.Inputs(style_no=style_no.strip(), sample_no=sample_no.strip(), product_name=product_name.strip(),
                       season=season.strip(), date=date)
     with st.spinner("작성 중…"):

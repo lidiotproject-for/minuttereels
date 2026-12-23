@@ -200,3 +200,61 @@ def conflicts(a: str, b: str) -> bool:
     if wa and wb and wa != wb:
         return True
     return False
+
+
+# ---------------------------------------------------------------------------
+# 부자재 넣는 순서 (16개 양식에서 정리, 2026-12-23)
+#   장식(로고장식 → 고리류 → 스냅·자석 → 도메류 → 속고발) → 지퍼(지퍼 → 슬라이더 → 풀러 → 치절·도메) → 웨빙류
+#   같은 종류 안: 지퍼·슬라이더는 #3 → #5 (작은 호수 먼저), 장식은 큰 치수 먼저, 나머지는 중국 파일 순서.
+ACC_ORDER = [  # (순위, 정규식, 이름) — 위에서부터 먼저 맞는 것
+    (53, r"치절|상지|하지|\d\s*#\s*도메|#\s*\d\s*도메|도메\s*\(", "치절·도메"),
+    (50, r"지퍼|ZIPPER|N/Z|P/Z", "지퍼"),
+    (51, r"슬라이더|SLIDER|S/L\s*\+|N/S|M/S", "슬라이더"),
+    (52, r"풀러|플러|PULLER", "풀러"),
+    (10, r"로고|장식|참|뺑뺑이|명판|라벨|와펜", "로고·장식"),
+    (20, r"개고리|훅|HOOK", "개고리"),
+    (21, r"각\s*D\s*링|각\s*디링|D\s*링|디링", "디링"),
+    (22, r"오링|O\s*링|키링", "오링"),
+    (23, r"사각\s*링|각링", "사각링"),
+    (24, r"왈자|비죠|비조", "왈자비조"),
+    (25, r"버클|BUCKLE", "버클"),
+    (30, r"스냅|스넵|똑딱", "스냅"),
+    (31, r"자석", "자석"),
+    (32, r"히네리|턴락", "히네리"),
+    (33, r"레지|면도칼|조리개|졸이개|스토퍼", "레지·조리개"),
+    (40, r"하도메|아일렛|가시메|도메|리벳", "도메·가시메"),
+    (45, r"속고발|고발|반구", "속고발"),
+    (60, r"웨빙|능직|WEBBING", "웨빙"),
+    (61, r"랍빠|바인딩|바이어스", "랍빠"),
+    (62, r"루프", "루프"),
+    (63, r"밴드|BAND|E/L", "밴드"),
+    (64, r"벨크로|V\s*/?\s*TAPE", "벨크로"),
+    (65, r"끈|스트링|STRING", "끈"),
+]
+
+
+def accessory_rank(name: str) -> tuple[int, str]:
+    up = str(name or "").upper()
+    for rank, pat, label in ACC_ORDER:
+        if re.search(pat, up, re.I):
+            return rank, label
+    return 49, "기타 장식"
+
+
+def accessory_order_key(name: str, index: int = 0, group: str = "") -> tuple:
+    """정렬 키: (종류 순위, 크기, 중국 파일 순서).
+    지퍼/장식 구분 칸이 있는 양식(LF 계열)의 '장식' 묶음에서는 슬라이더·풀러가 맨 앞 (양식이 그렇게 되어 있음)."""
+    rank, _ = accessory_rank(name)
+    if group == "hardware" and rank in (51, 52):
+        rank -= 50          # 슬라이더 1, 풀러 2
+    up = str(name or "").upper()
+    size = 0.0
+    if 50 <= rank <= 53 or rank in (1, 2):      # 지퍼류: 호수 작은 것 먼저
+        m = re.search(r"#\s*(\d+)|(\d+)\s*#|(\d+)\s*호", up)
+        size = float(next(g for g in m.groups() if g)) if m else 99
+    elif rank < 50:           # 장식: 큰 치수 먼저
+        m = re.search(r"(\d+(?:\.\d+)?)\s*(?:MM|미리)|(\d+(?:\.\d+)?)\s*\*\s*(\d+(?:\.\d+)?)|(?<![\d#])(\d{1,3})(?![\d#])", up)
+        if m:
+            nums = [float(g) for g in m.groups() if g]
+            size = -max(nums)
+    return (rank, size, index)

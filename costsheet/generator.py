@@ -37,6 +37,7 @@ class Options:
     photo_data: bytes | None = None  # custom 일 때 이미지
     photo_fill: bool = False         # True: 사진 자리에 꽉 차게(가장자리 잘림)
     simple_names: bool = True        # 부자재·새 보강재 이름을 '철오링 10*2T' 처럼 간소화, 도금은 비고 칸
+    origins: dict = field(default_factory=dict)   # 부자재명 → '중국' / '국내' (화면에서 고친 값)
 
 
 @dataclass
@@ -325,14 +326,39 @@ def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
     # 부자재 영역: 첫 부자재 행 ~ 마지막 부자재 행 (보강재/소모재 사이 빈 줄 제외)
     groups_present = {r.group for r in acc_rows if r.group}
     slots: dict[str, list[int]] = {}
+    # 빈 줄은 부자재 행과 (빈 줄만 사이에 두고) 이어져 있을 때만 자리로 씀.
+    # 보강재·소모재 아래 빈 줄은 쓰지 않음 (부자재가 보강재 밑으로 갈라져 들어가는 문제, 2026-12-23)
+    ordered = sorted(cs.rows, key=lambda r: r.row)
+    near_acc: set[int] = set()
+    run: list = []
+    for r in ordered + [None]:
+        if r is not None and r.category == "empty":
+            run.append(r)
+            continue
+        before = run[0] and rows_by.get(run[0].row - 1) if run else None
+        if run and ((before and before.category == "accessory") or (r is not None and r.category == "accessory")):
+            near_acc.update(x.row for x in run)
+        run = []
     for r in acc_rows:
-        if r.category == "empty":
-            # 빈 줄은 앞뒤가 부자재일 때만 자리로 씀
-            prev = rows_by.get(r.row - 1)
-            nxt = rows_by.get(r.row + 1)
-            if not ((prev and prev.category in ("accessory", "empty")) or (nxt and nxt.category == "accessory")):
-                continue
+        if r.category == "empty" and r.row not in near_acc:
+            continue
         slots.setdefault(r.group or "", []).append(r.row)
+    # 구분 글자 없는 부자재 칸이 여러 덩어리로 흩어진 양식(EASTEND·EEREP·VUNQUE 등):
+    # 장식·지퍼가 가장 많은 한 덩어리만 쓰고, 모자라면 그 덩어리 끝에 행을 추가 → 한곳에 순서대로 들어감
+    if len(slots.get("", [])) > 1:
+        runs, cur = [], []
+        for rr in sorted(slots[""]):
+            if cur and rr != cur[-1] + 1:
+                runs.append(cur)
+                cur = []
+            cur.append(rr)
+        runs.append(cur)
+        if len(runs) > 1:
+            def run_score(run):
+                acc = [rows_by[x] for x in run if rows_by.get(x) and rows_by[x].category == "accessory"]
+                hw = sum(1 for x in acc if rules.accessory_rank(x.name)[0] < 60)
+                return (hw, len(acc), -run[0])
+            slots[""] = max(runs, key=run_score)
 
     def item_group(a: Accessory) -> list[str]:
         g = rules.accessory_group(a.name)
@@ -357,6 +383,10 @@ def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
     for a in china.accessories:
         g = item_group(a)
         group_items.setdefault(g[0] if g else "", []).append(a)
+    # 양식 순서 규칙대로 정렬: 장식 → 지퍼·슬라이더·풀러·치절도메 → 웨빙류 (rules.ACC_ORDER)
+    order_ix = {id(a): i for i, a in enumerate(china.accessories)}
+    for g in group_items:
+        group_items[g].sort(key=lambda a: rules.accessory_order_key(a.name, order_ix[id(a)], g))
     overflow: dict[int, list[Accessory]] = {}       # anchor row → 추가로 필요한 줄 수만큼의 항목
     group_anchor: dict[str, int] = {}
     for g, items in group_items.items():
@@ -585,7 +615,9 @@ def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
         for i, row in enumerate(rows_final):
             if i < len(items):
                 a = items[i]
-                _write_accessory(W, ws, sheet_name, row, cols, cs, a, find_price(a.name), brand, opts.simple_names)
+                hit = find_price(a.name)
+                origin = opts.origins.get(a.name) or guess_origin(hit, brand)
+                _write_accessory(W, ws, sheet_name, row, cols, cs, a, hit, brand, opts.simple_names, origin)
             else:
                 _clear_row_inputs(W, ws, sheet_name, row, cols)
 
@@ -691,6 +723,15 @@ def _put_price(W: Writer, sheet, row, cols, hit: PriceHit | None, name: str):
         W.log("check", "단가", name, "단가 못 찾음 → 공란 (확인필요)")
 
 
+def guess_origin(hit: PriceHit | None, brand: str) -> str:
+    """중국/국내 자동 판단: 같은 브랜드 양식에서 이 자재 업체가 '중국'이 아닌 국내 업체였으면 국내, 아니면 중국."""
+    if hit is not None and hit.source == f"template:{brand}" and hit.vendor:
+        v = str(hit.vendor).strip()
+        if v and "중국" not in v and "증국" not in v and not re.match(r"^[\d.#*=+]|MM$", v.upper()):
+            return "국내"
+    return "중국"
+
+
 def _split_color(color: str) -> tuple[str, str]:
     """'매칭/니켈가랑' → ('매칭', '니켈가랑'): 색상과 도금 나누기."""
     col, pl = [], []
@@ -702,7 +743,7 @@ def _split_color(color: str) -> tuple[str, str]:
 
 
 def _write_accessory(W: Writer, ws, sheet, row, cols, cs, a: Accessory, hit: PriceHit | None, brand: str = "",
-                     simple: bool = True):
+                     simple: bool = True, origin: str = "중국"):
     _clear_row_inputs(W, ws, sheet, row, cols)
     name, color, notes = a.name, a.color, []
     if simple:
@@ -724,9 +765,17 @@ def _write_accessory(W: Writer, ws, sheet, row, cols, cs, a: Accessory, hit: Pri
         sz = sorted(rules.size_tokens(a.name))
         if sz:
             W.put(sheet, row, cols["spec"], sz[0].replace("MM", "mm"))
+    same_brand = hit is not None and hit.source == f"template:{brand}" and hit.vendor
+    if origin == "국내":
+        vendor = hit.vendor if same_brand and "중국" not in str(hit.vendor) else "국내"
+    else:
+        vendor = "중국"
     if cols.get("vendor"):
-        same_brand = hit is not None and hit.source == f"template:{brand}" and hit.vendor
-        W.put(sheet, row, cols["vendor"], hit.vendor if same_brand else "중국")
+        W.put(sheet, row, cols["vendor"], vendor)
+        if vendor == "국내":
+            W.flag(sheet, row, cols["vendor"], "국내 자재: 업체명 확인필요")
+    elif origin == "국내":
+        notes.insert(0, "국내")
     qc = _row_qty_col(ws, row, cs)
     if qc and a.qty is not None:
         W.put(sheet, row, qc, a.qty)
@@ -853,5 +902,8 @@ def price_preview(china: ChinaSheet, template_dir: str, brand: str, price_book: 
                 cands.append({"id": cid, "name": e.name, "price": e.price, "vendor": e.vendor,
                               "source": "단가표" if e.source == "erp" else e.source.replace("template:", "양식:"),
                               "score": round(s, 2)})
-        out.append({"name": name, "unit": unit, "color": color, "qty": qty, "hit": hit, "candidates": cands[:8]})
+        is_acc = any(a.name == name for a in china.accessories)
+        out.append({"name": name, "unit": unit, "color": color, "qty": qty, "hit": hit, "candidates": cands[:8],
+                    "origin": guess_origin(own.lookup(name, pb, brand, threshold=0.8) or hit, brand) if is_acc else "중국",
+                    "is_acc": is_acc})
     return out
