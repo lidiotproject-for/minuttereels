@@ -1,6 +1,11 @@
-"""부자재 이름 간소화: '양면S/L 0.4mm 블랙 (업체)' → 'S/L 0.4'.
+"""부자재 이름 간소화 (사용자 지정 형식, 2026-12-23).
 
-형식: [종류] [규격] [재질·도금]  (업체명·색상·괄호 메모·개발중 같은 말은 뺀다)
+  고발포1T비접착            → 고발포 1T
+  10*2T 철오링 니켈사틴     → 철오링 10*2T      (도금 '니켈사틴' 은 따로 → 원가서 비고 칸)
+  38타원왈자비죠 흑가랑     → 타원왈자비조 38mm  (도금 '흑가랑')
+  고밀도능직30mm L/핑크     → 웨빙 30mm
+
+형식: [종류] [규격]. 업체명·색상·괄호 메모·개발중 같은 말은 빼고, 도금은 plating 으로 따로 돌려준다.
 모르는 이름은 억지로 맞추지 않고 '' (빈칸)을 돌려준다 → 사람이 확인.
 """
 from __future__ import annotations
@@ -33,7 +38,8 @@ PLATING = [  # (찾는 말, 표준) — 앞에 있는 것이 먼저
 
 
 def _clean(name: str) -> str:
-    s = str(name or "").replace("＂", '"').replace("×", "*").replace("X", "*").replace("x", "*")
+    s = str(name or "").replace("＂", '"').replace("×", "*")
+    s = re.sub(r"(?<=\d)\s*[xX]\s*(?=\d)", "*", s)                  # 10x20 → 10*20 (VXP 는 그대로)
     s = re.sub(r"[\(\[（【][^\)\]）】]*[\)\]）】]?", " ", s)          # 괄호 안 메모
     s = re.sub(rf"(?<![가-힣])({VENDORS_RE})(?![가-힣])", " ", s)     # 업체명 (단어로 따로 있을 때)
     for w in NOISE:
@@ -48,13 +54,43 @@ def _plating(s: str) -> str:
     return ""
 
 
+PLATING_WORDS = r"흑코팅|코팅|흑진주|진주|흑니켈|흑니|니켈|니캘|니겔|골드|18[Kk]|14[Kk]|금도금|금가랑|흑가랑|로듐|엔틱|앤틱|건메탈|보태가|동착|흑무광|무광|사틴|가랑|유광|바렐"
+
+
+def _plating_text(s: str) -> str:
+    """도금을 적힌 그대로: '니켈사틴', '보태가흑무광', '18K골드사틴' …"""
+    out = []
+    for tok in re.split(r"[\s,]+", s):
+        if re.search(PLATING_WORDS, tok):
+            m = re.search(rf"(?:{PLATING_WORDS})[가-힣A-Za-z0-9]*", tok)
+            if m:
+                t = m.group(0)
+                for v in sorted(VENDORS, key=len, reverse=True):   # 붙어 있는 업체명 떼기
+                    if len(t) > len(v) and t.endswith(v):
+                        t = t[:-len(v)]
+                        break
+                out.append(t)
+    return " ".join(dict.fromkeys(out))
+
+
+def _strip_plating(s: str) -> str:
+    toks = []
+    for tok in s.split():
+        m = re.search(rf"(?:{PLATING_WORDS})", tok)
+        if m:
+            tok = tok[:m.start()]
+        if tok:
+            toks.append(tok)
+    return " ".join(toks)
+
+
 def _num(t: str) -> str:
-    """'1' → '1.0', '0.40' → '0.4', '1.25' → '1.25'."""
+    """두께: '1' → '1T', '0.40' → '0.4T', '1.25' → '1.25T'."""
     try:
         f = float(t)
     except ValueError:
         return t
-    return f"{f:.1f}" if f == int(f) else f"{f:g}"
+    return (str(int(f)) if f == int(f) else f"{f:g}") + "T"
 
 
 def _thick(s: str) -> str:
@@ -163,10 +199,6 @@ def _zipper(s: str, raw: str = "") -> str:
             out.append("2WAY")
         elif re.search(r"1\s*WAY|원웨이", ru):
             out.append("1WAY")
-    if part == "슬라이더":
-        p = _plating(s)
-        if p:
-            out.append(p)
     return " ".join(x for x in out if x)
 
 
@@ -197,19 +229,55 @@ DECO = [  # (정규식, 표준 이름) — 긴 말 먼저
     (r"링\s*스넵|스넵|스냅|똑딱", "스냅"),
     (r"와샤|와셔", "와샤"),
     (r"히네리|뺑뺑이|턴락", "히네리"),
-    (r"조리개|스토퍼", "조리개"),
+    (r"조리개|졸이개|스토퍼", "조리개"),
     (r"체인", "체인"),
     (r"징|스터드", "징"),
     (r"로고\s*장식|앞장식|장식|스카시|명판", "장식"),
 ]
 
 
+SIZE_RE = r"\d+(?:\.\d+)?(?:\s*\*\s*\d+(?:\.\d+)?)*\s*(?:mm|MM|T|t|미리)?"
+FIX_WORD = [("비죠", "비조"), ("하도매", "하도메"), ("도매", "도메"), ("숨운", "숨은"), ("자석자석", "자석")]
+
+
+def _size_text(s: str) -> str:
+    """크기를 적힌 그대로: '10*2T', '20*10*3T', '38' → '38mm'."""
+    for m in re.finditer(SIZE_RE, s):
+        t = re.sub(r"\s+", "", m.group(0)).replace("MM", "mm").replace("미리", "mm").replace("t", "T")
+        if not re.search(r"\d", t):
+            continue
+        before = s[max(0, m.start() - 1):m.start()]
+        if "*" not in t and float(re.match(r"[\d.]+", t).group(0)) > 300:
+            continue
+        if before in ("#",) or re.match(r"[A-Za-z]", before) or re.match(r"\d+\s*(수|#|호|[gG]|온스|cm|CM|M\b)", s[m.start():m.end() + 3]):
+            continue
+        if not re.search(r"(mm|T)$", t) and "*" not in t:
+            t += "mm"
+        return t
+    return ""
+
+
 def _deco(s: str) -> str:
+    s = _strip_plating(s)
     for pat, std in DECO:
-        if re.search(pat, s, re.I):
-            size = _size(s)
-            p = _plating(s)
-            return " ".join(x for x in (std, size, p) if x)
+        m = re.search(pat, s, re.I)
+        if m:
+            # 매칭된 말이 들어 있는 낱말을 적힌 그대로 쓴다 (앞의 숫자·크기는 떼어 냄)
+            st = s.rfind(" ", 0, m.start()) + 1
+            en = s.find(" ", m.end())
+            tok = s[st:en if en != -1 else len(s)]
+            word = re.sub(rf"^{SIZE_RE}", "", tok).strip("-_,.*+ ")
+            word = re.sub(r"[^가-힣A-Za-z/]+$", "", word) or std
+            for a_, b_ in FIX_WORD:
+                word = word.replace(a_, b_)
+            if len(word) > 2 and word.endswith("만"):
+                word = word[:-1]
+            size = _size_text(s)
+            if not size:
+                n = re.search(r"#\s*(\d+)|(\d+)\s*#|(\d+)\s*호", s)
+                if n:
+                    size = "#" + next(g for g in n.groups() if g)
+            return " ".join(x for x in (word, size) if x)
     return ""
 
 
@@ -229,15 +297,16 @@ def _tape(s: str) -> str:
         if re.search(pat, s, re.I):
             m = re.search(r"(\d+)\s*(?:mm|MM|미리)?(?![\d.]|\s*[gG수:])", s)
             w = m.group(1) if m and 3 <= int(m.group(1)) <= 100 else ""
-            return f"{std} {w}" if w else std
+            return f"{std} {w}mm" if w else std
     return ""
 
 
 # ---------------------------------------------------------------- 진입점
 @dataclass
 class Simple:
-    name: str      # 간소화 이름 ('' = 모름 → 확인필요)
-    kind: str      # 보강재 / 지퍼 / 장식 / 웨빙 / 재봉사 / ''
+    name: str          # 간소화 이름 ('' = 모름 → 확인필요)
+    kind: str          # 보강재 / 지퍼 / 장식 / 웨빙 / 재봉사 / ''
+    plating: str = ""  # 도금 (적힌 그대로) → 원가서 비고 칸
 
 
 def simplify(name: str, category: str = "") -> Simple:
@@ -250,10 +319,15 @@ def simplify(name: str, category: str = "") -> Simple:
     if cat in ("재봉사",) or re.search(r"재봉사|세라필", s):
         m = re.search(r"(\d+)\s*수", s)
         return Simple(f"재봉사 {m.group(1)}수" if m else "재봉사", "재봉사")
+    if re.search(r"소탕비|염색비|도금비|운임|운송|택배", s):
+        return Simple("", "")                      # 비용 항목: 부자재 아님
+    if cat in ("지퍼", "장식") and re.search(r"#\s*\d|\d\s*#|신주", s):
+        s = re.sub(r"S\s*/\s*L", " 슬라이더 ", s)    # 지퍼 쪽 'S/L' = 슬라이더
+    pl = _plating_text(s)
     if cat == "장식" and re.search(r"풀러|플러", s) and not re.search(r"슬라이더|SLIDER", s, re.I):
-        return Simple(_deco(s), "장식")
+        return Simple(_deco(s), "장식", pl)
     for k in order.get(cat, ("보강재", "지퍼", "장식", "웨빙")):
         v = funcs[k](s, raw) if k == "지퍼" else funcs[k](s)
         if v:
-            return Simple(v, k)
+            return Simple(v, k, pl if k in ("지퍼", "장식") else "")
     return Simple("", "")

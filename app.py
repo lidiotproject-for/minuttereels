@@ -100,6 +100,8 @@ with st.sidebar:
     opt_rule = st.checkbox("보강재 기준표 적용 (나누는 값 교체 + 가로·세로 1.5cm 여유)", value=True,
                            help="소요량_작업규칙 2·3장: 420D 9290, VXP 8590, S/L 12077, 부직포 8825 …")
     opt_color = st.checkbox("고친 칸 색 표시", value=True)
+    opt_simple = st.checkbox("부자재 이름 간소화 (예: 철오링 10*2T, 도금은 비고 칸)", value=True,
+                             help="업체명·색상·괄호 메모를 빼고 짧게 씁니다. 자동으로 못 줄이는 이름은 원래 이름 그대로 둡니다.")
     has_lo = recalc.find_soffice() is not None
     opt_recalc = st.checkbox("계산값까지 저장 (LibreOffice)", value=has_lo, disabled=not has_lo,
                              help="미리보기·카톡에서 합계가 빈칸으로 보이지 않게 합니다." if has_lo else "LibreOffice 가 설치되어 있지 않습니다.")
@@ -267,7 +269,8 @@ if st.button("📥 원가계산서 만들기", type="primary", disabled=not styl
     else:
         p_mode, p_idx, p_data = "china", photo_choices.index(pc), None
     opts = G.Options(apply_reinforcement_rule=opt_rule, color_cells=opt_color, ai_price_picks=ai_price_picks,
-                     photo_mode=p_mode, photo_index=p_idx, photo_data=p_data, photo_fill=photo_fill)
+                     photo_mode=p_mode, photo_index=p_idx, photo_data=p_data, photo_fill=photo_fill,
+                     simple_names=opt_simple)
     inputs = G.Inputs(style_no=style_no.strip(), sample_no=sample_no.strip(), product_name=product_name.strip(),
                       season=season.strip(), date=date)
     with st.spinner("작성 중…"):

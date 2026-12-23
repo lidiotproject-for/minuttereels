@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import io
+import re
 import os
 import warnings
 from dataclasses import dataclass, field
@@ -13,6 +14,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from . import profiles, rules
+from . import simplify as SIMP
 from . import template as T
 from .china import Accessory, Block, ChinaSheet
 from .prices import PriceBook, PriceHit, template_price_rows
@@ -34,6 +36,7 @@ class Options:
     photo_index: int | None = None   # china 일 때 몇 번째 사진 (None = 맨 위)
     photo_data: bytes | None = None  # custom 일 때 이미지
     photo_fill: bool = False         # True: 사진 자리에 꽉 차게(가장자리 잘림)
+    simple_names: bool = True        # 부자재·새 보강재 이름을 '철오링 10*2T' 처럼 간소화, 도금은 비고 칸
 
 
 @dataclass
@@ -546,7 +549,7 @@ def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
         row = new_row(sheet_name, reinf_anchor)
         _strip_links(ws, row)
         _clear_row_inputs(W, ws, sheet_name, row, cols)
-        W.put(sheet_name, row, cols["name"], blk.title)
+        W.put(sheet_name, row, cols["name"], (opts.simple_names and SIMP.simplify(blk.title, "보강재").name) or blk.title)
         if cols.get("vendor"):
             W.put(sheet_name, row, cols["vendor"], "중국")
         if cols.get("unit"):
@@ -582,7 +585,7 @@ def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
         for i, row in enumerate(rows_final):
             if i < len(items):
                 a = items[i]
-                _write_accessory(W, ws, sheet_name, row, cols, cs, a, find_price(a.name), brand)
+                _write_accessory(W, ws, sheet_name, row, cols, cs, a, find_price(a.name), brand, opts.simple_names)
             else:
                 _clear_row_inputs(W, ws, sheet_name, row, cols)
 
@@ -688,13 +691,33 @@ def _put_price(W: Writer, sheet, row, cols, hit: PriceHit | None, name: str):
         W.log("check", "단가", name, "단가 못 찾음 → 공란 (확인필요)")
 
 
-def _write_accessory(W: Writer, ws, sheet, row, cols, cs, a: Accessory, hit: PriceHit | None, brand: str = ""):
+def _split_color(color: str) -> tuple[str, str]:
+    """'매칭/니켈가랑' → ('매칭', '니켈가랑'): 색상과 도금 나누기."""
+    col, pl = [], []
+    for t in re.split(r"[/,]+", color or ""):
+        t = t.strip()
+        if t:
+            (pl if re.search(SIMP.PLATING_WORDS + "|쌰틴", t) else col).append(t)
+    return " ".join(col), " ".join(pl)
+
+
+def _write_accessory(W: Writer, ws, sheet, row, cols, cs, a: Accessory, hit: PriceHit | None, brand: str = "",
+                     simple: bool = True):
     _clear_row_inputs(W, ws, sheet, row, cols)
-    W.put(sheet, row, cols["name"], a.name)
+    name, color, notes = a.name, a.color, []
+    if simple:
+        sp = SIMP.simplify(a.name, "장식")
+        col_part, pl_part = _split_color(a.color)
+        name = sp.name or a.name                     # 모르면 원래 이름 그대로
+        color = col_part
+        plating = sp.plating or pl_part
+        if plating:
+            notes.append(plating)                    # 도금 → 비고 칸
+    W.put(sheet, row, cols["name"], name)
     if cols.get("color"):
-        W.put(sheet, row, cols["color"], a.color)
-    elif cols.get("note") and a.color:
-        W.put(sheet, row, cols["note"], a.color)
+        W.put(sheet, row, cols["color"], color)
+    elif color:
+        notes.insert(0, color)
     if cols.get("unit"):
         W.put(sheet, row, cols["unit"], a.unit)
     if cols.get("spec"):
@@ -710,8 +733,10 @@ def _write_accessory(W: Writer, ws, sheet, row, cols, cs, a: Accessory, hit: Pri
     if a.price:
         hit = PriceHit(a.price, "", "중국 집계표", a.name, 1.0)
     _put_price(W, sheet, row, cols, hit, a.name)
-    if a.note and cols.get("note"):
-        W.put(sheet, row, cols["note"], a.note)
+    if a.note:
+        notes.append(a.note)
+    if notes and cols.get("note"):
+        W.put(sheet, row, cols["note"], " / ".join(dict.fromkeys(notes)))
 
 
 def _place_photo(W, ws, cs, china, opts):
