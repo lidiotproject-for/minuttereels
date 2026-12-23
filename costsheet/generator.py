@@ -580,8 +580,14 @@ def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
         _strip_links(ws, row)
         _clear_row_inputs(W, ws, sheet_name, row, cols)
         W.put(sheet_name, row, cols["name"], (opts.simple_names and SIMP.simplify(blk.title, "보강재").name) or blk.title)
+        b_origin = opts.origins.get(blk.title) or blk.origin or "중국"
+        b_vendor, b_note, b_check = vendor_text(b_origin, blk.maker)
         if cols.get("vendor"):
-            W.put(sheet_name, row, cols["vendor"], "중국")
+            W.put(sheet_name, row, cols["vendor"], b_vendor)
+            if b_check:
+                W.flag(sheet_name, row, cols["vendor"], "국내 자재: 업체명 확인필요")
+        if b_note and cols.get("note"):
+            W.put(sheet_name, row, cols["note"], b_note)
         if cols.get("unit"):
             W.put(sheet_name, row, cols["unit"], blk.unit or "YD")
         qc = _row_qty_col(ws, row, cs)
@@ -616,7 +622,7 @@ def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
             if i < len(items):
                 a = items[i]
                 hit = find_price(a.name)
-                origin = opts.origins.get(a.name) or guess_origin(hit, brand)
+                origin = opts.origins.get(a.name) or a.origin or guess_origin(hit, brand)
                 _write_accessory(W, ws, sheet_name, row, cols, cs, a, hit, brand, opts.simple_names, origin)
             else:
                 _clear_row_inputs(W, ws, sheet_name, row, cols)
@@ -723,13 +729,50 @@ def _put_price(W: Writer, sheet, row, cols, hit: PriceHit | None, name: str):
         W.log("check", "단가", name, "단가 못 찾음 → 공란 (확인필요)")
 
 
+CHINA_VENDOR_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "중국업체.txt")
+
+
+def china_vendors() -> list[str]:
+    """중국 업체 목록 (data/중국업체.txt, 한 줄에 하나. 회사 자료라 저장소에 없음, 화면 왼쪽에서 고침)."""
+    try:
+        with open(CHINA_VENDOR_FILE, encoding="utf-8") as f:
+            return [l.strip() for l in f if l.strip() and not l.startswith("#")]
+    except OSError:
+        return []
+
+
+def save_china_vendors(names: list[str]) -> None:
+    os.makedirs(os.path.dirname(CHINA_VENDOR_FILE), exist_ok=True)
+    with open(CHINA_VENDOR_FILE, "w", encoding="utf-8") as f:
+        f.write("# 중국 업체 (한 줄에 하나) — 이 업체로 쓰던 자재는 '중국'으로 구분\n")
+        f.write("\n".join(n.strip() for n in names if n.strip()) + "\n")
+
+
+def is_china_vendor(v: str) -> bool:
+    t = norm(v)
+    return "중국" in t or "증국" in t or any(norm(c) and norm(c) in t for c in china_vendors())
+
+
 def guess_origin(hit: PriceHit | None, brand: str) -> str:
-    """중국/국내 자동 판단: 같은 브랜드 양식에서 이 자재 업체가 '중국'이 아닌 국내 업체였으면 국내, 아니면 중국."""
+    """중국/국내 자동 판단: 같은 브랜드 양식에서 이 자재 업체가 국내 업체였으면 국내, 아니면 중국.
+    중국 업체 목록(data/중국업체.txt)에 있는 업체는 중국."""
     if hit is not None and hit.source == f"template:{brand}" and hit.vendor:
         v = str(hit.vendor).strip()
-        if v and "중국" not in v and "증국" not in v and not re.match(r"^[\d.#*=+]|MM$", v.upper()):
+        if v and not is_china_vendor(v) and not re.match(r"^[\d.#*=+]|MM$", v.upper()):
             return "국내"
     return "중국"
+
+
+def vendor_text(origin: str, maker: str = "", template_vendor: str = "") -> tuple[str, str, bool]:
+    """업체 칸에 쓸 값, 비고에 더할 말, 확인필요 여부.
+    중국 → '중국' (생산처는 비고), 국내 → 생산처 > 같은 브랜드 양식 업체 > '국내'(확인필요)."""
+    if origin == "국내":
+        if maker:
+            return maker, "", False
+        if template_vendor and not is_china_vendor(template_vendor):
+            return template_vendor, "", False
+        return "국내", "", True
+    return "중국", (f"생산처 {maker}" if maker and norm(maker) != "중국" else ""), False
 
 
 def _split_color(color: str) -> tuple[str, str]:
@@ -766,16 +809,15 @@ def _write_accessory(W: Writer, ws, sheet, row, cols, cs, a: Accessory, hit: Pri
         if sz:
             W.put(sheet, row, cols["spec"], sz[0].replace("MM", "mm"))
     same_brand = hit is not None and hit.source == f"template:{brand}" and hit.vendor
-    if origin == "국내":
-        vendor = hit.vendor if same_brand and "중국" not in str(hit.vendor) else "국내"
-    else:
-        vendor = "중국"
+    vendor, v_note, v_check = vendor_text(origin, a.maker, str(hit.vendor) if same_brand else "")
+    if v_note:
+        notes.append(v_note)
     if cols.get("vendor"):
         W.put(sheet, row, cols["vendor"], vendor)
-        if vendor == "국내":
+        if v_check:
             W.flag(sheet, row, cols["vendor"], "국내 자재: 업체명 확인필요")
     elif origin == "국내":
-        notes.insert(0, "국내")
+        notes.insert(0, f"국내 {a.maker}".strip())
     qc = _row_qty_col(ws, row, cs)
     if qc and a.qty is not None:
         W.put(sheet, row, qc, a.qty)
@@ -902,8 +944,16 @@ def price_preview(china: ChinaSheet, template_dir: str, brand: str, price_book: 
                 cands.append({"id": cid, "name": e.name, "price": e.price, "vendor": e.vendor,
                               "source": "단가표" if e.source == "erp" else e.source.replace("template:", "양식:"),
                               "score": round(s, 2)})
-        is_acc = any(a.name == name for a in china.accessories)
+        acc = next((a for a in china.accessories if a.name == name), None)
+        blk = next((b for b in china.blocks if b.kind == "reinforcement" and b.title == name), None)
+        src = acc or blk
+        if src is not None and src.origin:
+            origin, why = src.origin, "소요량 파일"
+        elif acc is not None:
+            origin, why = guess_origin(own.lookup(name, pb, brand, threshold=0.8) or hit, brand), "자동"
+        else:
+            origin, why = "중국", "자동"
         out.append({"name": name, "unit": unit, "color": color, "qty": qty, "hit": hit, "candidates": cands[:8],
-                    "origin": guess_origin(own.lookup(name, pb, brand, threshold=0.8) or hit, brand) if is_acc else "중국",
-                    "is_acc": is_acc})
+                    "origin": origin, "origin_from": why, "maker": src.maker if src is not None else "",
+                    "is_acc": acc is not None})
     return out

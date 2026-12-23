@@ -102,6 +102,13 @@ with st.sidebar:
     opt_color = st.checkbox("고친 칸 색 표시", value=True)
     opt_simple = st.checkbox("부자재 이름 간소화 (예: 철오링 10*2T, 도금은 비고 칸)", value=True,
                              help="업체명·색상·괄호 메모를 빼고 짧게 씁니다. 자동으로 못 줄이는 이름은 원래 이름 그대로 둡니다.")
+    with st.expander("중국 업체 목록 (구분 자동 판단용)"):
+        st.caption("여기 적은 업체로 쓰던 자재는 '중국'으로 구분합니다. 한 줄에 하나.")
+        _cv = st.text_area("중국 업체", "\n".join(G.china_vendors()), height=100, label_visibility="collapsed")
+        if st.button("업체 목록 저장"):
+            G.save_china_vendors(_cv.splitlines())
+            st.success("저장했습니다.")
+            st.rerun()
     has_lo = recalc.find_soffice() is not None
     opt_recalc = st.checkbox("계산값까지 저장 (LibreOffice)", value=has_lo, disabled=not has_lo,
                              help="미리보기·카톡에서 합계가 빈칸으로 보이지 않게 합니다." if has_lo else "LibreOffice 가 설치되어 있지 않습니다.")
@@ -232,21 +239,23 @@ for p in preview:
     h = p["hit"]
     pk = picks.get(p["name"])
     prev_rows.append({
-        "구분": p.get("origin", "중국") if p.get("is_acc") else "중국 (보강재)",
-        "자재": p["name"],
+        "구분": p.get("origin", "중국"),
+        "자재": p["name"] + ("" if p.get("is_acc") else " (보강재)"),
+        "생산처": p.get("maker", ""),
+        "구분 근거": p.get("origin_from", ""),
         "규칙 단가": f"{h.price:,.2f}".rstrip("0").rstrip(".") if h and h.price is not None else "",
         "근거": h.describe() if h else "못 찾음",
         "AI 단가": f'{pk["candidate"]["price"]:,.2f}'.rstrip("0").rstrip(".") if pk and pk["candidate"] and pk["candidate"].get("price") is not None else "",
         "AI 근거": (f"{pk['candidate']['name']} — {pk['reason']}" if pk and pk["candidate"] else (pk["reason"] if pk else "")),
     })
-st.caption("**구분**: 중국 자재 / 국내 자재. 자동으로 정한 값이 틀리면 칸을 눌러 바꾸세요. "
-           "(자동: 같은 브랜드 양식에서 국내 업체로 쓰던 자재면 국내, 아니면 중국)")
+st.caption("**구분**: 중국 자재 / 국내 자재. 틀리면 칸을 눌러 바꾸세요. "
+           "(소요량 파일 '구분' 칸에 적혀 있으면 그 값, 없으면 자동: 같은 브랜드 양식에서 국내 업체로 쓰던 자재면 국내, 아니면 중국)")
 prev_edit = st.data_editor(
     pd.DataFrame(prev_rows), hide_index=True, use_container_width=True, key=f"prev_editor_{hash(key_prev)}",
-    column_config={"구분": st.column_config.SelectboxColumn(options=["중국", "국내", "중국 (보강재)"], width="small")},
-    disabled=["자재", "규칙 단가", "근거", "AI 단가", "AI 근거"],
+    column_config={"구분": st.column_config.SelectboxColumn(options=["중국", "국내"], width="small")},
+    disabled=["자재", "생산처", "구분 근거", "규칙 단가", "근거", "AI 단가", "AI 근거"],
 )
-origins = {r["자재"]: r["구분"] for _, r in prev_edit.iterrows() if r["구분"] in ("중국", "국내")}
+origins = {str(r["자재"]).removesuffix(" (보강재)"): r["구분"] for _, r in prev_edit.iterrows() if r["구분"] in ("중국", "국내")}
 missing = [p for p in preview if p["hit"] is None]
 cA, cB = st.columns([1, 3])
 if cA.button(f"🤖 AI로 못 찾은 단가 고르기 ({len(missing)}개)", disabled=not (ai_ok and missing)):

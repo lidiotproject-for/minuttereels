@@ -40,6 +40,8 @@ class Block:
     row: int = 0                      # 원본 제목 행 (보고용)
     kind: str = ""                    # leather / lining / fabric / reinforcement
     key: rules.MatKey | None = None   # 보강재 키
+    origin: str = ""                  # 소요량 파일 '구분' 칸: 중국 / 국내 (없으면 빈칸)
+    maker: str = ""                   # 소요량 파일 '생산처' 칸
 
     @property
     def total_area(self) -> float:
@@ -62,6 +64,8 @@ class Accessory:
     price: float | None
     note: str = ""
     row: int = 0
+    origin: str = ""                  # 소요량 파일 '구분' 칸: 중국 / 국내 (없으면 빈칸)
+    maker: str = ""                   # 소요량 파일 '생산처' 칸
 
 
 @dataclass
@@ -101,6 +105,27 @@ def _header_value(ws, label_words) -> str:
     return ""
 
 
+ORIGIN_LABELS = ("구분", "원산지", "产地", "生产地", "中国/韩国", "구분(중국/국내)")
+MAKER_LABELS = ("생산처", "업체", "공급처", "供应商", "工厂", "生产厂家")
+
+
+def norm_origin(v) -> str:
+    """'중국'·'中国'·'CN' → 중국, '국내'·'한국'·'韩国'·'KR' → 국내, 그 밖은 빈칸."""
+    t = norm(v).upper()
+    if not t:
+        return ""
+    if any(k in t for k in ("중국", "中国", "CHINA", "CN", "중")):
+        return "중국"
+    if any(k in t for k in ("국내", "한국", "韩国", "韓國", "KOREA", "KR", "국")):
+        return "국내"
+    return ""
+
+
+def _label_is(v, labels) -> bool:
+    t = norm(v)
+    return bool(t) and any(t.startswith(norm(x)) for x in labels)
+
+
 def parse(src, filename: str = "") -> ChinaSheet:
     """src: 파일 경로 또는 bytes."""
     if isinstance(src, (bytes, bytearray)):
@@ -132,6 +157,14 @@ def parse(src, filename: str = "") -> ChinaSheet:
         loss = to_float(ws.cell(tr + 2, 9).value)
         unit = str(ws.cell(tr + 3, 10).value or "").strip()
         blk = Block(title=str(ws.cell(tr, 1).value).strip(), divisor=divisor, loss=loss, unit=unit, row=tr)
+        # 블록 오른쪽 K·L 칸: '구분' 중국/국내, '생산처' (양식에 추가한 칸, 없으면 그냥 넘어감)
+        for rr in range(tr, min(tr + 4, nxt)):
+            for c in range(11, 15):
+                lab, val = ws.cell(rr, c).value, ws.cell(rr, c + 1).value
+                if _label_is(lab, ORIGIN_LABELS):
+                    blk.origin = norm_origin(val)
+                elif _label_is(lab, MAKER_LABELS) and val and str(val).strip():
+                    blk.maker = str(val).strip()
         for r in range(tr + 2, nxt):
             name = ws.cell(r, 1).value
             w, h, q = ws.cell(r, 3).value, ws.cell(r, 4).value, ws.cell(r, 5).value
@@ -150,6 +183,13 @@ def parse(src, filename: str = "") -> ChinaSheet:
             out.blocks.append(blk)
 
     if acc_header:
+        o_col = m_col = None
+        for c in range(6, ws.max_column + 1):
+            h = ws.cell(acc_header, c).value
+            if o_col is None and _label_is(h, ORIGIN_LABELS):
+                o_col = c
+            elif m_col is None and _label_is(h, MAKER_LABELS):
+                m_col = c
         for r in range(acc_header + 1, max_row + 1):
             name = ws.cell(r, 1).value
             if not name or not str(name).strip():
@@ -163,5 +203,7 @@ def parse(src, filename: str = "") -> ChinaSheet:
                 price=to_float(ws.cell(r, 5).value),
                 note=str(note).strip() if note else "",
                 row=r,
+                origin=norm_origin(ws.cell(r, o_col).value) if o_col else "",
+                maker=str(ws.cell(r, m_col).value or "").strip() if m_col else "",
             ))
     return out
