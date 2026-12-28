@@ -143,11 +143,12 @@ def parse(src, filename: str = "") -> ChinaSheet:
     out.date = _header_value(ws, ["작성일"])
 
     max_row = ws.max_row
-    titles = [r for r in range(1, max_row + 1) if norm(ws.cell(r, 2).value) in ("규격", "规格") and ws.cell(r, 1).value]
+    titles = [r for r in range(1, max_row + 1)
+              if norm(ws.cell(r, 2).value).startswith(("규격", "规格")) and ws.cell(r, 1).value]
     acc_header = None
     for r in range(1, max_row + 1):
         a, b = norm(ws.cell(r, 1).value), norm(ws.cell(r, 2).value)
-        if a in ("품명", "品名") and b in ("색상", "颜色"):
+        if a.startswith(("품명", "品名")) and b.startswith(("색상", "颜色")):
             acc_header = r
             break
 
@@ -159,17 +160,18 @@ def parse(src, filename: str = "") -> ChinaSheet:
         blk = Block(title=str(ws.cell(tr, 1).value).strip(), divisor=divisor, loss=loss, unit=unit, row=tr)
         # 블록 오른쪽 K·L 칸: '구분' 중국/국내, '생산처' (양식에 추가한 칸, 없으면 그냥 넘어감)
         # 위치: 오른쪽 소계·NET·LOSS·소요량 표 아래 줄(H='구분' I=값) 또는 예전 K·L 칸
+        seen_o = seen_m = False          # 처음 나온 칸만 (뒤에 비어 있는 블록의 칸은 무시)
         for rr in range(tr, nxt):
             for c in (8, 11, 12, 13):
                 lab, val = ws.cell(rr, c).value, ws.cell(rr, c + 1).value
-                if _label_is(lab, ORIGIN_LABELS):
-                    blk.origin = norm_origin(val)
-                elif _label_is(lab, MAKER_LABELS) and val and str(val).strip():
-                    blk.maker = str(val).strip()
+                if not seen_o and _label_is(lab, ORIGIN_LABELS):
+                    blk.origin, seen_o = norm_origin(val), True
+                elif not seen_m and _label_is(lab, MAKER_LABELS):
+                    blk.maker, seen_m = str(val or "").strip(), True
         for r in range(tr + 2, nxt):
             name = ws.cell(r, 1).value
             w, h, q = ws.cell(r, 3).value, ws.cell(r, 4).value, ws.cell(r, 5).value
-            if norm(name) in ("세부명", "소계"):
+            if norm(name).startswith(("세부명", "部位", "소계", "■", "※")):
                 continue
             if not (is_number(w) and is_number(h)):
                 if name and str(name).strip():
@@ -184,18 +186,24 @@ def parse(src, filename: str = "") -> ChinaSheet:
             out.blocks.append(blk)
 
     if acc_header:
-        o_col = m_col = None
+        o_col = m_col = n_col = None
         for c in range(6, ws.max_column + 1):
             h = ws.cell(acc_header, c).value
             if o_col is None and _label_is(h, ORIGIN_LABELS):
                 o_col = c
             elif m_col is None and _label_is(h, MAKER_LABELS):
                 m_col = c
+            elif n_col is None and _label_is(h, ("비고", "备注")):
+                n_col = c
+        if n_col is None and 6 not in (o_col, m_col):
+            n_col = 6
         for r in range(acc_header + 1, max_row + 1):
             name = ws.cell(r, 1).value
             if not name or not str(name).strip():
                 continue
-            note = ws.cell(r, 6).value if 6 not in (o_col, m_col) else None
+            if norm(name).startswith(("■", "※")):
+                continue
+            note = ws.cell(r, n_col).value if n_col else None
             out.accessories.append(Accessory(
                 name=str(name).strip(),
                 color=str(ws.cell(r, 2).value or "").strip(),
