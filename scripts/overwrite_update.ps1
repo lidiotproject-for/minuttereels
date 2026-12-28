@@ -109,7 +109,7 @@ try {
             if (-not (Test-Path $s)) { continue }
             $have = @()
             if (Test-Path $d) { $have = @(Get-Content $d -Encoding UTF8 | ForEach-Object { $_.Trim() }) }
-            $add = @(Get-Content $s -Encoding UTF8 | ForEach-Object { $_.Trim() } | Where-Object { $_ -and ($have -notcontains $_) })
+            $add = @(Get-Content $s -Encoding UTF8 | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') -and ($have -notcontains $_) })
             if ($add.Count) { Add-Content -Path $d -Value $add -Encoding UTF8 }
             Ok "$n (+$($add.Count)줄)"
         }
@@ -121,7 +121,7 @@ try {
         }
         $s = Join-Path $pd '원부자재단가표.xlsx'
         if ((Test-Path $s) -and -not (Test-Path 'data\원부자재단가표.xlsx')) { Copy-Item $s 'data\원부자재단가표.xlsx'; $nt++ }
-        Ok "없던 양식/단가표 $nt개 추가"
+        Ok "없던 양식/단가표 $($nt)개 추가"
     } else { Warn '묶음에 data 폴더가 없어 건너뜀' }
     $pr = Join-Path $Here '보고자료'
     if (Test-Path $pr) {
