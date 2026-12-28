@@ -87,8 +87,8 @@ def build(example=None) -> openpyxl.Workbook:
     ws.sheet_view.showGridLines = False
 
     dv_unit = DataValidation(type="list", formula1=UNITS, allow_blank=True)
-    dv_origin = DataValidation(type="list", formula1='"중국,국내"', allow_blank=True, showInputMessage=True,
-                               promptTitle="구분 产地", prompt="중국 = 中国材料\n국내 = 韩国材料")
+    dv_origin = DataValidation(type="list", formula1='"중국,한국"', allow_blank=True, showInputMessage=True,
+                               promptTitle="구분 产地", prompt="중국 = 中国材料\n한국 = 韩国材料")
     for dv in (dv_unit, dv_origin):
         ws.add_data_validation(dv)
 
@@ -234,7 +234,7 @@ def _guide(wb):
         ("3", "부위별 가로·세로(cm)·수량 입력 → 합계·NET·소요량 자동", "填写各部位的宽、长(cm)和数量 → 自动计算合计、NET、用量"),
         ("4", "나누는 값 = 폭(inch) × 2.54 × 91.44  (가죽은 929)", "除数 = 幅宽(inch) × 2.54 × 91.44（皮料 929）"),
         ("5", "LOSS 는 % 로 입력 (예: 10%)", "LOSS 按百分比填写（例：10%）"),
-        ("6", "구분: 중국 자재 = 중국, 한국 자재 = 국내 (목록에서 선택)", "产地：中国材料选 중국，韩国材料选 국내（下拉选择）"),
+        ("6", "구분: 중국 자재 = 중국, 한국 자재 = 한국 (목록에서 선택)", "产地：中国材料选 중국，韩国材料选 한국（下拉选择）"),
         ("7", "생산처: 자재를 사는 업체 이름", "厂家：材料供应商名称"),
         ("8", "부자재는 아래 ④ 표에 한 줄에 하나씩 (색상·도금 같이)", "辅料填写在 ④ 表格，每行一种（包括颜色、电镀）"),
         ("9", "쓰지 않는 블록은 비워 두면 됩니다. 줄이 모자라면 줄 삽입", "不用的表格留空即可。行数不够请插入行"),
@@ -269,8 +269,8 @@ def _example():
         blocks.append({"title": b.title, "parts": b.parts, "kind": b.kind, "loss": b.loss or 0,
                        "unit": b.unit, "divisor_raw": raw.cell(b.row + 1, 8).value, "origin": "중국"})
     for a in cn.accessories:
-        a.origin = "국내" if a.name.startswith("5#메탈") else "중국"
-        a.maker = "(국내업체명)" if a.origin == "국내" else ""
+        a.origin = "한국" if a.name.startswith("5#메탈") else "중국"
+        a.maker = "(한국업체명)" if a.origin == "한국" else ""
     return {"product": cn.product_name, "design": cn.design_no, "date": cn.date,
             "blocks": blocks, "accessories": cn.accessories, "photo": cn.photos[0] if cn.photos else None}
 

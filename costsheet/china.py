@@ -40,7 +40,7 @@ class Block:
     row: int = 0                      # 원본 제목 행 (보고용)
     kind: str = ""                    # leather / lining / fabric / reinforcement
     key: rules.MatKey | None = None   # 보강재 키
-    origin: str = ""                  # 소요량 파일 '구분' 칸: 중국 / 국내 (없으면 빈칸)
+    origin: str = ""                  # 소요량 파일 '구분' 칸: 중국 / 한국 (없으면 빈칸)
     maker: str = ""                   # 소요량 파일 '생산처' 칸
 
     @property
@@ -64,7 +64,7 @@ class Accessory:
     price: float | None
     note: str = ""
     row: int = 0
-    origin: str = ""                  # 소요량 파일 '구분' 칸: 중국 / 국내 (없으면 빈칸)
+    origin: str = ""                  # 소요량 파일 '구분' 칸: 중국 / 한국 (없으면 빈칸)
     maker: str = ""                   # 소요량 파일 '생산처' 칸
 
 
@@ -105,19 +105,19 @@ def _header_value(ws, label_words) -> str:
     return ""
 
 
-ORIGIN_LABELS = ("구분", "원산지", "产地", "生产地", "中国/韩国", "구분(중국/국내)")
+ORIGIN_LABELS = ("구분", "원산지", "产地", "生产地", "中国/韩国", "구분(중국/한국)")
 MAKER_LABELS = ("생산처", "업체", "공급처", "供应商", "工厂", "生产厂家")
 
 
 def norm_origin(v) -> str:
-    """'중국'·'中国'·'CN' → 중국, '국내'·'한국'·'韩国'·'KR' → 국내, 그 밖은 빈칸."""
+    """'중국'·'中国'·'CN' → 중국, '한국'·'한국'·'韩国'·'KR' → 한국, 그 밖은 빈칸."""
     t = norm(v).upper()
     if not t:
         return ""
     if any(k in t for k in ("중국", "中国", "CHINA", "CN", "중")):
         return "중국"
-    if any(k in t for k in ("국내", "한국", "韩国", "韓國", "KOREA", "KR", "국")):
-        return "국내"
+    if any(k in t for k in ("한국", "국내", "韩国", "韓國", "KOREA", "KR", "국")):
+        return "한국"
     return ""
 
 
@@ -158,7 +158,7 @@ def parse(src, filename: str = "") -> ChinaSheet:
         loss = to_float(ws.cell(tr + 2, 9).value)
         unit = str(ws.cell(tr + 3, 10).value or "").strip()
         blk = Block(title=str(ws.cell(tr, 1).value).strip(), divisor=divisor, loss=loss, unit=unit, row=tr)
-        # 블록 오른쪽 K·L 칸: '구분' 중국/국내, '생산처' (양식에 추가한 칸, 없으면 그냥 넘어감)
+        # 블록 오른쪽 K·L 칸: '구분' 중국/한국, '생산처' (양식에 추가한 칸, 없으면 그냥 넘어감)
         # 위치: 오른쪽 소계·NET·LOSS·소요량 표 아래 줄(H='구분' I=값) 또는 예전 K·L 칸
         seen_o = seen_m = False          # 처음 나온 칸만 (뒤에 비어 있는 블록의 칸은 무시)
         for rr in range(tr, nxt):

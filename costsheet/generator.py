@@ -37,7 +37,7 @@ class Options:
     photo_data: bytes | None = None  # custom 일 때 이미지
     photo_fill: bool = False         # True: 사진 자리에 꽉 차게(가장자리 잘림)
     simple_names: bool = True        # 부자재·새 보강재 이름을 '철오링 10*2T' 처럼 간소화, 도금은 비고 칸
-    origins: dict = field(default_factory=dict)   # 부자재명 → '중국' / '국내' (화면에서 고친 값)
+    origins: dict = field(default_factory=dict)   # 부자재명 → '중국' / '한국' (화면에서 고친 값)
 
 
 @dataclass
@@ -585,7 +585,7 @@ def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
         if cols.get("vendor"):
             W.put(sheet_name, row, cols["vendor"], b_vendor)
             if b_check:
-                W.flag(sheet_name, row, cols["vendor"], "국내 자재: 업체명 확인필요")
+                W.flag(sheet_name, row, cols["vendor"], "한국 자재: 업체명 확인필요")
         if b_note and cols.get("note"):
             W.put(sheet_name, row, cols["note"], b_note)
         if cols.get("unit"):
@@ -754,24 +754,24 @@ def is_china_vendor(v: str) -> bool:
 
 
 def guess_origin(hit: PriceHit | None, brand: str) -> str:
-    """중국/국내 자동 판단: 같은 브랜드 양식에서 이 자재 업체가 국내 업체였으면 국내, 아니면 중국.
+    """중국/한국 자동 판단: 같은 브랜드 양식에서 이 자재 업체가 한국 업체였으면 한국, 아니면 중국.
     중국 업체 목록(data/중국업체.txt)에 있는 업체는 중국."""
     if hit is not None and hit.source == f"template:{brand}" and hit.vendor:
         v = str(hit.vendor).strip()
         if v and not is_china_vendor(v) and not re.match(r"^[\d.#*=+]|MM$", v.upper()):
-            return "국내"
+            return "한국"
     return "중국"
 
 
 def vendor_text(origin: str, maker: str = "", template_vendor: str = "") -> tuple[str, str, bool]:
     """업체 칸에 쓸 값, 비고에 더할 말, 확인필요 여부.
-    중국 → '중국' (생산처는 비고), 국내 → 생산처 > 같은 브랜드 양식 업체 > '국내'(확인필요)."""
-    if origin == "국내":
+    중국 → '중국' (생산처는 비고), 한국 → 생산처 > 같은 브랜드 양식 업체 > '한국'(확인필요)."""
+    if origin == "한국":
         if maker:
             return maker, "", False
         if template_vendor and not is_china_vendor(template_vendor):
             return template_vendor, "", False
-        return "국내", "", True
+        return "한국", "", True
     return "중국", (f"생산처 {maker}" if maker and norm(maker) != "중국" else ""), False
 
 
@@ -815,9 +815,9 @@ def _write_accessory(W: Writer, ws, sheet, row, cols, cs, a: Accessory, hit: Pri
     if cols.get("vendor"):
         W.put(sheet, row, cols["vendor"], vendor)
         if v_check:
-            W.flag(sheet, row, cols["vendor"], "국내 자재: 업체명 확인필요")
-    elif origin == "국내":
-        notes.insert(0, f"국내 {a.maker}".strip())
+            W.flag(sheet, row, cols["vendor"], "한국 자재: 업체명 확인필요")
+    elif origin == "한국":
+        notes.insert(0, f"한국 {a.maker}".strip())
     qc = _row_qty_col(ws, row, cs)
     if qc and a.qty is not None:
         W.put(sheet, row, qc, a.qty)

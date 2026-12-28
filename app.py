@@ -248,14 +248,14 @@ for p in preview:
         "AI 단가": f'{pk["candidate"]["price"]:,.2f}'.rstrip("0").rstrip(".") if pk and pk["candidate"] and pk["candidate"].get("price") is not None else "",
         "AI 근거": (f"{pk['candidate']['name']} — {pk['reason']}" if pk and pk["candidate"] else (pk["reason"] if pk else "")),
     })
-st.caption("**구분**: 중국 자재 / 국내 자재. 틀리면 칸을 눌러 바꾸세요. "
-           "(소요량 파일 '구분' 칸에 적혀 있으면 그 값, 없으면 자동: 같은 브랜드 양식에서 국내 업체로 쓰던 자재면 국내, 아니면 중국)")
+st.caption("**구분**: 중국 자재 / 한국 자재. 틀리면 칸을 눌러 바꾸세요. "
+           "(소요량 파일 '구분' 칸에 적혀 있으면 그 값, 없으면 자동: 같은 브랜드 양식에서 한국 업체로 쓰던 자재면 한국, 아니면 중국)")
 prev_edit = st.data_editor(
     pd.DataFrame(prev_rows), hide_index=True, use_container_width=True, key=f"prev_editor_{hash(key_prev)}",
-    column_config={"구분": st.column_config.SelectboxColumn(options=["중국", "국내"], width="small")},
+    column_config={"구분": st.column_config.SelectboxColumn(options=["중국", "한국"], width="small")},
     disabled=["자재", "생산처", "구분 근거", "규칙 단가", "근거", "AI 단가", "AI 근거"],
 )
-origins = {str(r["자재"]).removesuffix(" (보강재)"): r["구분"] for _, r in prev_edit.iterrows() if r["구분"] in ("중국", "국내")}
+origins = {str(r["자재"]).removesuffix(" (보강재)"): r["구분"] for _, r in prev_edit.iterrows() if r["구분"] in ("중국", "한국")}
 missing = [p for p in preview if p["hit"] is None]
 cA, cB = st.columns([1, 3])
 if cA.button(f"🤖 AI로 못 찾은 단가 고르기 ({len(missing)}개)", disabled=not (ai_ok and missing)):
