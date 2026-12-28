@@ -158,8 +158,9 @@ def parse(src, filename: str = "") -> ChinaSheet:
         unit = str(ws.cell(tr + 3, 10).value or "").strip()
         blk = Block(title=str(ws.cell(tr, 1).value).strip(), divisor=divisor, loss=loss, unit=unit, row=tr)
         # 블록 오른쪽 K·L 칸: '구분' 중국/국내, '생산처' (양식에 추가한 칸, 없으면 그냥 넘어감)
-        for rr in range(tr, min(tr + 4, nxt)):
-            for c in range(11, 15):
+        # 위치: 오른쪽 소계·NET·LOSS·소요량 표 아래 줄(H='구분' I=값) 또는 예전 K·L 칸
+        for rr in range(tr, nxt):
+            for c in (8, 11, 12, 13):
                 lab, val = ws.cell(rr, c).value, ws.cell(rr, c + 1).value
                 if _label_is(lab, ORIGIN_LABELS):
                     blk.origin = norm_origin(val)
@@ -194,7 +195,7 @@ def parse(src, filename: str = "") -> ChinaSheet:
             name = ws.cell(r, 1).value
             if not name or not str(name).strip():
                 continue
-            note = ws.cell(r, 6).value
+            note = ws.cell(r, 6).value if 6 not in (o_col, m_col) else None
             out.accessories.append(Accessory(
                 name=str(name).strip(),
                 color=str(ws.cell(r, 2).value or "").strip(),
