@@ -251,6 +251,7 @@ def analyse_cost_sheet(ws) -> CostSheet | None:
         "price": col_of("단가"),
         "amount": col_of("금액"),
         "note": col_of("비고"),
+        "supply": col_of("수급"),          # LF 계열 '자재수급여부' → 중국 / 한국 / 본사공급
     }
     # APC 처럼 업체가 규격 칸 왼쪽(C) 에 있는 경우 대비: 이미 찾음. 단위가 없으면 규격 칸 사용.
     if cols["vendor"] and cols["vendor"] > (cols["price"] or 99) + 4:

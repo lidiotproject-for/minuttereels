@@ -514,6 +514,7 @@ def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
             W.log("ok", {"leather": "가죽", "lining": "안감", "fabric": "원단"}.get(blk.kind, blk.kind), blk.title,
                   f"{tb.describe()}에 {len(blk.parts)}개 부위 기입 (공장 NET {blk.net() or 0:.3f} {blk.unit})")
         for rr in (tb.linked_rows if blk.kind != "reinforcement" else []):
+            _write_block_info(W, sheet_name, R(sheet_name, rr), cols, blk)
             cr = rows_by[rr]
             W.flag(sheet_name, R(sheet_name, rr), cols["name"],
                    f"중국 집계표 '{blk.title}' 요척 연결됨. 자재명·업체·단가가 이번 제품과 맞는지 확인")
@@ -550,6 +551,7 @@ def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
             ucol = cols.get("unit") or cols.get("spec")
             if ucol:
                 W.put(sheet_name, row, ucol, "SF" if blk.kind == "leather" else (blk.unit or "YD"))
+        _write_block_info(W, sheet_name, row, cols, blk)
         if blk.kind != "reinforcement":
             W.flag(sheet_name, row, cols["name"], f"중국 '{blk.title}' NET {net:.3f} 기입. 자재명·단가 확인")
             W.log("check", "원자재", blk.title, f"원가서 {row}행 '{r.name}' NET {net:.3f} (자재명·단가 확인필요)")
@@ -588,6 +590,8 @@ def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
                 W.flag(sheet_name, row, cols["vendor"], "한국 자재: 업체명 확인필요")
         if b_note and cols.get("note"):
             W.put(sheet_name, row, cols["note"], b_note)
+        if cols.get("supply"):
+            W.put(sheet_name, row, cols["supply"], b_origin)
         if cols.get("unit"):
             W.put(sheet_name, row, cols["unit"], blk.unit or "YD")
         qc = _row_qty_col(ws, row, cs)
@@ -626,6 +630,51 @@ def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
                 _write_accessory(W, ws, sheet_name, row, cols, cs, a, hit, brand, opts.simple_names, origin)
             else:
                 _clear_row_inputs(W, ws, sheet_name, row, cols)
+
+    # ------------------------------------------------------------------
+    # 7-2. 소모·포장 (자재집계표 ⑤ 표가 있을 때만)
+    # ------------------------------------------------------------------
+    if china.consumables:
+        cons_rows = [r for r in sorted(cs.rows, key=lambda r: r.row) if r.category == "consumable" and r.name]
+        used: set[int] = set()
+        for c in china.consumables:
+            if c.qty is None and not c.color and c.price is None:
+                continue
+            g = consumable_group(c.name)
+            cands = [r for r in cons_rows if r.row not in used and g and consumable_group(r.name) == g]
+            if not cands:
+                W.log("check", "소모·포장", c.name,
+                      "원가서에 맞는 칸이 없음 → 직접 넣어 주세요" + (f" (소요량 {c.qty:g} {c.unit})" if c.qty is not None else ""))
+                continue
+            from difflib import SequenceMatcher
+            score = lambda r: SequenceMatcher(None, norm(r.name), norm(re.sub(r"[\u4e00-\u9fff/]+", "", c.name))).ratio()
+            best = max(cands, key=score)
+            used.add(best.row)
+            row = R(sheet_name, best.row)
+            if score(best) < 0.5:
+                W.flag(sheet_name, row, cols["name"], f"자재집계표 '{c.name}' 를 이 칸에 넣었습니다. 같은 항목인지 확인")
+            qc = _row_qty_col(ws, row, cs)
+            if c.qty is not None:
+                if qc:
+                    W.put(sheet_name, row, qc, c.qty)
+                else:
+                    W.flag(sheet_name, row, cols["name"], f"자재집계표 소요량 {c.qty:g} — 이 칸은 수식이라 직접 확인")
+            if c.price is not None and cols.get("price"):
+                W.put(sheet_name, row, cols["price"], c.price)
+            if c.color:
+                tgt = cols.get("spec") or cols.get("note")
+                if tgt:
+                    W.put(sheet_name, row, tgt, c.color)
+            origin = c.origin or "중국"
+            if c.origin or c.maker:
+                vendor, v_note, check = vendor_text(origin, c.maker)
+                if cols.get("vendor"):
+                    W.put(sheet_name, row, cols["vendor"], vendor)
+                    if check:
+                        W.flag(sheet_name, row, cols["vendor"], "한국 자재: 업체명 확인필요")
+                if cols.get("supply"):
+                    W.put(sheet_name, row, cols["supply"], origin)
+            W.log("ok", "소모·포장", c.name, f"원가서 {row}행 '{best.name}'에 기입")
 
     for blk in unplaced:
         W.log("warn", "미배치", blk.title, f"양식에 넣을 자리를 찾지 못함 (공장 NET {blk.net() or 0:.3f} {blk.unit}) → 직접 입력 필요")
@@ -753,6 +802,46 @@ def is_china_vendor(v: str) -> bool:
     return "중국" in t or "증국" in t or any(norm(c) and norm(c) in t for c in china_vendors())
 
 
+def _write_block_info(W: "Writer", sheet, row, cols, blk) -> None:
+    """요척 블록의 컬러·구분·생산처를 원가서 행에 (자재집계표에 적혀 있을 때만)."""
+    if blk.color and cols.get("color"):
+        W.put(sheet, row, cols["color"], blk.color)
+    if blk.origin or blk.maker:
+        vendor, _, check = vendor_text(blk.origin or "중국", blk.maker)
+        if cols.get("vendor"):
+            W.put(sheet, row, cols["vendor"], vendor)
+            if check:
+                W.flag(sheet, row, cols["vendor"], "한국 자재: 업체명 확인필요")
+        if cols.get("supply") and blk.origin:
+            W.put(sheet, row, cols["supply"], blk.origin)
+
+
+# 소모·포장 품목 묶음 (자재집계표 ⑤ ↔ 원가서 소모품 행 맞추기). 위에서부터 먼저 맞는 것.
+CONSUMABLE_GROUPS = [
+    ("더스트백", r"더스트|DUST"),
+    ("폴리백", r"폴리백|포리백|POLY|비닐"),
+    ("박스", r"박스|BOX|선화지|간지|보루지"),
+    ("방습제", r"방습"),
+    ("택", r"택|TAG"),
+    ("라벨", r"라벨|LABEL"),
+    ("불박", r"불박|FOIL|각인"),
+    ("재봉사", r"재봉사|세라필|봉사|THREAD"),
+    ("본드", r"본드|접착|BOND"),
+    ("기리메", r"기리메|엣지|투명액|EDGE"),
+    ("자수·프린팅", r"자수|프린팅|프린트|나염|엠보|인쇄(?!.*불박)"),
+    ("철형·금형", r"철형|금형|몰드|MOLD"),
+    ("포장", r"포장"),
+]
+
+
+def consumable_group(name: str) -> str:
+    up = str(name or "").upper()
+    for g, pat in CONSUMABLE_GROUPS:
+        if re.search(pat, up, re.I):
+            return g
+    return ""
+
+
 def guess_origin(hit: PriceHit | None, brand: str) -> str:
     """중국/한국 자동 판단: 같은 브랜드 양식에서 이 자재 업체가 한국 업체였으면 한국, 아니면 중국.
     중국 업체 목록(data/중국업체.txt)에 있는 업체는 중국."""
@@ -766,6 +855,8 @@ def guess_origin(hit: PriceHit | None, brand: str) -> str:
 def vendor_text(origin: str, maker: str = "", template_vendor: str = "") -> tuple[str, str, bool]:
     """업체 칸에 쓸 값, 비고에 더할 말, 확인필요 여부.
     중국 → '중국' (생산처는 비고), 한국 → 생산처 > 같은 브랜드 양식 업체 > '한국'(확인필요)."""
+    if origin == "본사공급":
+        return "본사공급", (f"생산처 {maker}" if maker else ""), False
     if origin == "한국":
         if maker:
             return maker, "", False
@@ -816,8 +907,10 @@ def _write_accessory(W: Writer, ws, sheet, row, cols, cs, a: Accessory, hit: Pri
         W.put(sheet, row, cols["vendor"], vendor)
         if v_check:
             W.flag(sheet, row, cols["vendor"], "한국 자재: 업체명 확인필요")
-    elif origin == "한국":
-        notes.insert(0, f"한국 {a.maker}".strip())
+    if cols.get("supply"):
+        W.put(sheet, row, cols["supply"], origin)
+    elif not cols.get("vendor") and origin in ("한국", "본사공급"):
+        notes.insert(0, f"{origin} {a.maker}".strip())
     qc = _row_qty_col(ws, row, cs)
     if qc and a.qty is not None:
         W.put(sheet, row, qc, a.qty)

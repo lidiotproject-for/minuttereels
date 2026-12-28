@@ -40,8 +40,9 @@ class Block:
     row: int = 0                      # 원본 제목 행 (보고용)
     kind: str = ""                    # leather / lining / fabric / reinforcement
     key: rules.MatKey | None = None   # 보강재 키
-    origin: str = ""                  # 소요량 파일 '구분' 칸: 중국 / 한국 (없으면 빈칸)
+    origin: str = ""                  # 소요량 파일 '구분' 칸: 중국 / 한국 / 본사공급 (없으면 빈칸)
     maker: str = ""                   # 소요량 파일 '생산처' 칸
+    color: str = ""                   # 소요량 파일 '컬러' 칸 (요척 블록)
 
     @property
     def total_area(self) -> float:
@@ -64,7 +65,7 @@ class Accessory:
     price: float | None
     note: str = ""
     row: int = 0
-    origin: str = ""                  # 소요량 파일 '구분' 칸: 중국 / 한국 (없으면 빈칸)
+    origin: str = ""                  # 소요량 파일 '구분' 칸: 중국 / 한국 / 본사공급 (없으면 빈칸)
     maker: str = ""                   # 소요량 파일 '생산처' 칸
 
 
@@ -73,8 +74,14 @@ class ChinaSheet:
     product_name: str = ""
     design_no: str = ""
     date: str = ""
+    brand: str = ""
+    color: str = ""
+    size: str = ""
+    sample_no: str = ""
+    season: str = ""
     blocks: list[Block] = field(default_factory=list)
     accessories: list[Accessory] = field(default_factory=list)
+    consumables: list[Accessory] = field(default_factory=list)   # ⑤ 소모·포장 (color 칸 = 사양)
     warnings: list[str] = field(default_factory=list)
     source_name: str = ""
     photos: list = field(default_factory=list)      # photo.Photo, 위쪽부터
@@ -94,6 +101,10 @@ def classify_block(b: Block) -> None:
         b.kind = "fabric"
 
 
+INFO_LABELS = ("품명", "品名", "DESIGNNO", "款号", "작성일", "日期", "브랜드", "品牌", "컬러", "颜色", "사이즈", "尺寸",
+               "샘플", "样品", "시즌", "季节", "작성자", "制表人", "확인자", "审核")
+
+
 def _header_value(ws, label_words) -> str:
     for row in ws.iter_rows(min_row=1, max_row=8):
         for c in row:
@@ -101,6 +112,8 @@ def _header_value(ws, label_words) -> str:
                 for k in range(1, 4):
                     v = ws.cell(c.row, c.column + k).value
                     if v not in (None, ""):
+                        if any(w in norm(v) for w in INFO_LABELS):   # 값이 비어 옆 칸 제목을 읽지 않게
+                            break
                         return str(v).strip()
     return ""
 
@@ -114,6 +127,8 @@ def norm_origin(v) -> str:
     t = norm(v).upper()
     if not t:
         return ""
+    if any(k in t for k in ("본사", "总部", "品牌提供", "HQ")):
+        return "본사공급"
     if any(k in t for k in ("중국", "中国", "CHINA", "CN", "중")):
         return "중국"
     if any(k in t for k in ("한국", "국내", "韩国", "韓國", "KOREA", "KR", "국")):
@@ -141,16 +156,22 @@ def parse(src, filename: str = "") -> ChinaSheet:
     out.product_name = _header_value(ws, ["품명", "品名"])
     out.design_no = _header_value(ws, ["DESIGNNO", "款号"])
     out.date = _header_value(ws, ["작성일"])
+    out.brand = _header_value(ws, ["브랜드", "品牌"])
+    out.color = _header_value(ws, ["컬러", "颜色"])
+    out.size = _header_value(ws, ["사이즈", "尺寸"])
+    out.sample_no = _header_value(ws, ["샘플", "样品"])
+    out.season = _header_value(ws, ["시즌", "季节"])
 
     max_row = ws.max_row
     titles = [r for r in range(1, max_row + 1)
               if norm(ws.cell(r, 2).value).startswith(("규격", "规格")) and ws.cell(r, 1).value]
-    acc_header = None
+    acc_header = cons_header = None
     for r in range(1, max_row + 1):
         a, b = norm(ws.cell(r, 1).value), norm(ws.cell(r, 2).value)
-        if a.startswith(("품명", "品名")) and b.startswith(("색상", "颜色")):
+        if acc_header is None and a.startswith(("품명", "品名")) and b.startswith(("색상", "颜色")):
             acc_header = r
-            break
+        elif a.startswith(("소모품", "耗材", "포장", "包装")) and b.startswith(("사양", "规格")):
+            cons_header = r
 
     for i, tr in enumerate(titles):
         nxt = titles[i + 1] if i + 1 < len(titles) else (acc_header or max_row + 1)
@@ -168,6 +189,8 @@ def parse(src, filename: str = "") -> ChinaSheet:
                     blk.origin, seen_o = norm_origin(val), True
                 elif not seen_m and _label_is(lab, MAKER_LABELS):
                     blk.maker, seen_m = str(val or "").strip(), True
+                elif not blk.color and _label_is(lab, ("컬러", "颜色")) and val:
+                    blk.color = str(val).strip()
         for r in range(tr + 2, nxt):
             name = ws.cell(r, 1).value
             w, h, q = ws.cell(r, 3).value, ws.cell(r, 4).value, ws.cell(r, 5).value
@@ -186,33 +209,41 @@ def parse(src, filename: str = "") -> ChinaSheet:
             out.blocks.append(blk)
 
     if acc_header:
-        o_col = m_col = n_col = None
-        for c in range(6, ws.max_column + 1):
-            h = ws.cell(acc_header, c).value
-            if o_col is None and _label_is(h, ORIGIN_LABELS):
-                o_col = c
-            elif m_col is None and _label_is(h, MAKER_LABELS):
-                m_col = c
-            elif n_col is None and _label_is(h, ("비고", "备注")):
-                n_col = c
-        if n_col is None and 6 not in (o_col, m_col):
-            n_col = 6
-        for r in range(acc_header + 1, max_row + 1):
-            name = ws.cell(r, 1).value
-            if not name or not str(name).strip():
-                continue
-            if norm(name).startswith(("■", "※")):
-                continue
-            note = ws.cell(r, n_col).value if n_col else None
-            out.accessories.append(Accessory(
-                name=str(name).strip(),
-                color=str(ws.cell(r, 2).value or "").strip(),
-                unit=str(ws.cell(r, 3).value or "").strip(),
-                qty=to_float(ws.cell(r, 4).value),
-                price=to_float(ws.cell(r, 5).value),
-                note=str(note).strip() if note else "",
-                row=r,
-                origin=norm_origin(ws.cell(r, o_col).value) if o_col else "",
-                maker=str(ws.cell(r, m_col).value or "").strip() if m_col else "",
-            ))
+        out.accessories = _item_table(ws, acc_header, (cons_header if cons_header and cons_header > acc_header else max_row + 1))
+    if cons_header:
+        end = acc_header if acc_header and acc_header > cons_header else max_row + 1
+        out.consumables = _item_table(ws, cons_header, end)
     return out
+
+
+def _item_table(ws, header: int, end: int) -> list[Accessory]:
+    """부자재 표 / 소모·포장 표: A 품명, B 색상(사양), C 단위, D 소요량, E 단가, 구분·생산처·비고는 머리글로 찾음."""
+    o_col = m_col = n_col = None
+    for c in range(6, ws.max_column + 1):
+        h = ws.cell(header, c).value
+        if o_col is None and _label_is(h, ORIGIN_LABELS):
+            o_col = c
+        elif m_col is None and _label_is(h, MAKER_LABELS):
+            m_col = c
+        elif n_col is None and _label_is(h, ("비고", "备注")):
+            n_col = c
+    if n_col is None and 6 not in (o_col, m_col):
+        n_col = 6
+    items = []
+    for r in range(header + 1, end):
+        name = ws.cell(r, 1).value
+        if not name or not str(name).strip() or norm(name).startswith(("■", "※")):
+            continue
+        note = ws.cell(r, n_col).value if n_col else None
+        items.append(Accessory(
+            name=str(name).strip(),
+            color=str(ws.cell(r, 2).value or "").strip(),
+            unit=str(ws.cell(r, 3).value or "").strip(),
+            qty=to_float(ws.cell(r, 4).value),
+            price=to_float(ws.cell(r, 5).value),
+            note=str(note).strip() if note else "",
+            row=r,
+            origin=norm_origin(ws.cell(r, o_col).value) if o_col else "",
+            maker=str(ws.cell(r, m_col).value or "").strip() if m_col else "",
+        ))
+    return items

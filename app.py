@@ -212,16 +212,28 @@ if not cn.photos:
 st.subheader("② 브랜드 · 품번")
 brands = G.list_brands(TEMPLATE_DIR)
 cA, cB = st.columns(2)
-brand = cA.selectbox("브랜드", brands, format_func=lambda b: profiles.get(b)["display"])
+def _brand_guess(text):
+    t = str(text or "").upper().replace(" ", "")
+    if not t:
+        return 0
+    for i, b in enumerate(brands):
+        names = {b.upper().replace(" ", ""), str(profiles.get(b)["display"]).upper().replace(" ", "")}
+        if any(n and (n in t or t in n) for n in names):
+            return i
+    return 0
+
+
+brand = cA.selectbox("브랜드", brands, index=_brand_guess(cn.brand), format_func=lambda b: profiles.get(b)["display"],
+                     help="자재집계표에 브랜드가 적혀 있으면 자동으로 골라집니다.")
 sheets = sheet_names_cached(TEMPLATE_DIR, brand, file_stamp(os.path.join(TEMPLATE_DIR, f"{brand}.xlsx")))
 sheet = cB.selectbox("기준 원가서 시트", sheets, help="양식에 원가서 시트가 여러 개면 기준으로 쓸 시트를 고르세요.") if len(sheets) > 1 else (sheets[0] if sheets else None)
 
 c1, c2, c3 = st.columns(3)
 style_no = c1.text_input("품번 (스타일#) *", value=cn.design_no)
-sample_no = c2.text_input("샘플#", value="")
+sample_no = c2.text_input("샘플#", value=cn.sample_no)
 product_name = c3.text_input("품명", value=cn.product_name)
 c4, c5 = st.columns(2)
-season = c4.text_input("시즌 (비우면 양식 값 유지)", value="")
+season = c4.text_input("시즌 (비우면 양식 값 유지)", value=cn.season)
 date = c5.date_input("작성일", value=dt.date.today())
 
 # ---------------------------------------------------------------------------
@@ -252,10 +264,10 @@ st.caption("**구분**: 중국 자재 / 한국 자재. 틀리면 칸을 눌러 �
            "(소요량 파일 '구분' 칸에 적혀 있으면 그 값, 없으면 자동: 같은 브랜드 양식에서 한국 업체로 쓰던 자재면 한국, 아니면 중국)")
 prev_edit = st.data_editor(
     pd.DataFrame(prev_rows), hide_index=True, use_container_width=True, key=f"prev_editor_{hash(key_prev)}",
-    column_config={"구분": st.column_config.SelectboxColumn(options=["중국", "한국"], width="small")},
+    column_config={"구분": st.column_config.SelectboxColumn(options=["중국", "한국", "본사공급"], width="small")},
     disabled=["자재", "생산처", "구분 근거", "규칙 단가", "근거", "AI 단가", "AI 근거"],
 )
-origins = {str(r["자재"]).removesuffix(" (보강재)"): r["구분"] for _, r in prev_edit.iterrows() if r["구분"] in ("중국", "한국")}
+origins = {str(r["자재"]).removesuffix(" (보강재)"): r["구분"] for _, r in prev_edit.iterrows() if r["구분"] in ("중국", "한국", "본사공급")}
 missing = [p for p in preview if p["hit"] is None]
 cA, cB = st.columns([1, 3])
 if cA.button(f"🤖 AI로 못 찾은 단가 고르기 ({len(missing)}개)", disabled=not (ai_ok and missing)):
