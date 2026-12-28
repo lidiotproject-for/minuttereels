@@ -263,7 +263,9 @@ def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
                 take_cell_row(lambda r: r.category == "raw" and r.section == "raw" and not r.name) or \
                 take_cell_row(lambda r: r.category == "raw" and r.section == "raw" and unit_of(r) not in ("YD", "Y/D", "M"))
         elif blk.kind == "lining":
-            r = take_cell_row(lambda r: r.category == "lining")
+            # 안감 행이 없는 양식(VUNQUE 등)은 원자재 칸의 빈 행에 넣음 (2026-12-28 실제 파일 점검)
+            r = take_cell_row(lambda r: r.category == "lining") or \
+                take_cell_row(lambda r: r.category == "raw" and r.section == "raw" and not r.name)
         else:
             r = take_cell_row(lambda r: r.category == "raw" and unit_of(r) not in ("SF", "S/F") and r.name) or \
                 take_cell_row(lambda r: r.category == "raw")
@@ -634,6 +636,11 @@ def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
     # ------------------------------------------------------------------
     # 7-2. 소모·포장 (자재집계표 ⑤ 표가 있을 때만)
     # ------------------------------------------------------------------
+    if not any(c.qty is not None or c.color for c in china.consumables):
+        n_cons = sum(1 for r in cs.rows if r.category == "consumable" and r.name)
+        if n_cons:
+            W.log("check", "소모·포장", f"{n_cons}개 항목",
+                  "자재집계표에 ⑤ 소모·포장 값이 없어 양식(이전 제품) 값 그대로 → 불박·재봉사·포장 등 확인필요")
     if china.consumables:
         cons_rows = [r for r in sorted(cs.rows, key=lambda r: r.row) if r.category == "consumable" and r.name]
         used: set[int] = set()
