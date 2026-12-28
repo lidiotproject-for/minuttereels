@@ -39,6 +39,8 @@ Streamlit 웹 화면(한국어), 윈도우 PC에서 `설치.bat` → `실행.bat
 | `scripts/run.ps1` · `update.ps1` | 실행.bat(고정, 바꾸지 말 것) → run.ps1: 자동 업데이트 → 부품 확인 → streamlit. update.ps1 은 GitHub 개발 브랜치의 `VERSION` 이 더 높을 때만 zip 받아 교체(`_backup` 보관, data·output·.venv 제외) |
 | `VERSION` | **배포 스위치.** 이 숫자를 올려 push 하면 설치된 PC 가 다음 실행 때 업데이트됨. 테스트 통과 후에만 올릴 것 |
 | `scripts/make_china_form.py` | 공장 전달용 자재집계표 양식 생성 (빈 양식 / `--example` 예시) |
+| `scripts/make_order_doc.py` | 부자재·장식 넣는 순서 정리표 (rules.ACC_ORDER 그대로) → output/부자재_장식_순서규칙.xlsx |
+| `scripts/overwrite_update.ps1` | 다른 PC 덮어쓰기 묶음의 apply.ps1 원본: 폴더 찾기→백업→git/zip 최신→data 넣기(업체 목록은 줄 합치기, 양식·단가표는 없을 때만)→부품→pytest→완료 |
 | `scripts/make_package.py` | 배포 zip 생성 (data 포함, 로컬 전용). `--handoff` = .git 포함 개발 인수인계 zip (`이어서_작업하기.md` 참고) |
 
 ## 실행·테스트
@@ -69,7 +71,7 @@ python scripts/make_package.py  # 배포 zip → output/
 - 공임·마진·임가공비는 양식 값 그대로.
 - 양식의 이전 제품 사진은 항상 지운다. 넣을 사진이 없으면 확인필요로 기록.
 
-## 상태 (2026-12-28, VERSION 1.4.1)
+## 상태 (2026-12-28, VERSION 1.4.2)
 - 16개 브랜드 생성·재계산 검증 완료, 웹 화면 E2E 확인. AI 기능은 실제 키로 미검증.
 - 설치·자동 업데이트·작지생성 아이콘·크롬 열기·바탕화면 저장은 윈도우 실기 미검증 (pwsh 문법·흐름만 확인).
   사용자 PC 에서 설치는 되어 사용 중 (사진 단계 오류 → 재실행 안내로 해결).
