@@ -158,6 +158,23 @@ def _block_sum_ref(info, blk_t: T.YieldBlock, cs: T.CostSheet, wb) -> str | None
     return f"=SUM({sheet_ref}!{get_column_letter(col)}{blk_t.subtotal_row})"
 
 
+LF_BRANDS = {"ATHE", "DAKS MEN", "DAKS WOMEN", "HAZZYS", "JILL"}
+
+
+def _block_title_cell(tb):
+    """요척 블록의 자재명 칸 (행, 열). 세부명형은 머리글 위 줄 A, 싸이즈형은 머리글 줄 A. 사용 부위형(제목 칸 없음)은 None."""
+    if tb.layout == "detail":
+        return (tb.header_row - 1, 1)
+    if tb.layout == "size":
+        return (tb.header_row, 1)
+    return None
+
+
+def _title_ref(tb, tcell, R):
+    from openpyxl.utils import get_column_letter
+    return f"='{tb.sheet}'!{get_column_letter(tcell[1])}{R(tb.sheet, tcell[0])}"
+
+
 def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
              price_book: PriceBook | None = None, sheet_name: str | None = None,
              opts: Options | None = None) -> Result:
@@ -173,6 +190,8 @@ def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
     cs = info.cost_sheets[sheet_name]
     T.link_blocks(info, cs)
     ws = wb[sheet_name]
+    # 원가서 원자재 이름을 요척 블록 제목에서 끌어오기 (LF 계열 제외, 성식 삼촌 요청 12-29)
+    pull_names = brand not in LF_BRANDS
     W = Writer(wb, opts, lines)
     cols = cs.cols
     price_brands = prof.get("price_brands", [])
@@ -218,6 +237,11 @@ def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
         if kind == "fabric" and title:
             # 제목 낱말이 겹치는 블록 우선
             cands.sort(key=lambda b: 0 if any(w in b.title for w in title.split() if len(w) > 1) else 1)
+            return cands[0] if cands else None
+        if not cands and kind == "lining" and pull_names:
+            # 요척이 가죽 → 안감 → 원단 순이라 안감 블록이 따로 없으면(VUNQUE '젤리' 등) 남은 원단 블록 중 위쪽을 안감 자리로
+            cands = sorted([b for b in block_slots if id(b) not in used_blocks and b.kind == "fabric"],
+                           key=lambda b: (b.sheet, b.header_row))
             return cands[0] if cands else None
         cands = linked_first(cands)
         return cands[0] if cands else None
@@ -515,8 +539,20 @@ def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
         if blk.kind != "reinforcement":
             W.log("ok", {"leather": "가죽", "lining": "안감", "fabric": "원단"}.get(blk.kind, blk.kind), blk.title,
                   f"{tb.describe()}에 {len(blk.parts)}개 부위 기입 (공장 NET {blk.net() or 0:.3f} {blk.unit})")
+        tcell = _block_title_cell(tb) if (pull_names and blk.kind != "reinforcement") else None
+        if tcell:
+            W.put(tb.sheet, R(tb.sheet, tcell[0]), tcell[1], blk.title)
         for rr in (tb.linked_rows if blk.kind != "reinforcement" else []):
             _write_block_info(W, sheet_name, R(sheet_name, rr), cols, blk)
+            if tcell:
+                W.put(sheet_name, R(sheet_name, rr), cols["name"], _title_ref(tb, tcell, R), force=True)
+            elif pull_names:
+                # 요척에 자재명 칸이 없는 블록(사용 부위형): 이전 제품 이름 대신 이번 자재명
+                W.put(sheet_name, R(sheet_name, rr), cols["name"], blk.title, fill=FILL_CHECK, force=True)
+            if tb.kind != blk.kind and cols.get("price"):
+                # 다른 자재 자리(예: 원단 블록)를 안감으로 쓴 경우 이전 단가는 맞지 않으므로 다시 찾음
+                W.clear(sheet_name, R(sheet_name, rr), cols["price"])
+                _put_price(W, sheet_name, R(sheet_name, rr), cols, find_price(blk.title), blk.title)
             cr = rows_by[rr]
             W.flag(sheet_name, R(sheet_name, rr), cols["name"],
                    f"중국 집계표 '{blk.title}' 요척 연결됨. 자재명·업체·단가가 이번 제품과 맞는지 확인")
@@ -527,7 +563,11 @@ def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
         qc = free_row.qty_input[1]
         W.put(sheet_name, r, qc, ref, force=True)
         blk = next(b for t, b in block_plan if t is tb)
-        W.put(sheet_name, r, cols["name"], blk.title, fill=FILL_CHECK)
+        tcell = _block_title_cell(tb) if pull_names else None
+        W.put(sheet_name, r, cols["name"], _title_ref(tb, tcell, R) if tcell else blk.title, fill=FILL_CHECK, force=True)
+        ucol = cols.get("unit")
+        if ucol and not norm(ws.cell(r, ucol).value):
+            W.put(sheet_name, r, ucol, "SF" if blk.kind == "leather" else (blk.unit or "YD"))
         W.log("check", "원자재", blk.title, f"원가서 {r}행에 {ref} 연결 — 자재명·업체·단가 입력 필요")
 
     for tb in info.blocks:
