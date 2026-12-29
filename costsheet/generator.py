@@ -538,7 +538,11 @@ def generate(china: ChinaSheet, template_dir: str, brand: str, inputs: Inputs,
             if tb.kind == "reinforcement" or cr.category == "reinforcement":
                 W.log("ok", "보강재", cr.name or tb.title, f"이번 제품에 없음 → {tb.describe()} 비움")
                 continue
-            W.flag(sheet_name, R(sheet_name, rr), cols["name"], "중국 집계표에 이 자재가 없어 요척을 비웠습니다.")
+            # 이전 제품 자재명이 남아 있으면 이번 자재로 오해하므로 표시 (예: VUNQUE '젤리')
+            if cr.name:
+                W.put(sheet_name, R(sheet_name, rr), cols["name"], f"{cr.name} (이전 제품·이번 없음)", fill=FILL_CHECK)
+            W.flag(sheet_name, R(sheet_name, rr), cols["name"],
+                   "이전 제품에서 쓰던 자재입니다. 이번 소요량 파일에 없어 소요량을 0으로 비웠습니다. 필요 없으면 줄을 지워도 됩니다.")
             W.log("check", "원자재", cr.name or cr.label or tb.title, f"중국 집계표에 해당 자재 없음 → {tb.describe()} 비움, 원가서 {R(sheet_name, rr)}행 0")
 
     # ------------------------------------------------------------------
