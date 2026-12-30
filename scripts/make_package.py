@@ -51,6 +51,10 @@ def main() -> str:
     inner = f"{TOP}/{INNER}"
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr(f"{TOP}/실행.bat", LAUNCHER)
+        prompt = os.path.join("scripts", "claude_install_prompt.md")
+        if os.path.exists(prompt):
+            # 사용자가 설치를 못 하면 이 파일과 zip 을 Claude 에게 주고 설치를 맡김
+            z.writestr(f"{TOP}/Claude에게_설치_맡기기.txt", open(prompt, encoding="utf-8").read().replace("\n", "\r\n").encode("utf-8-sig"))
         guide = os.path.join("data", "문서", "사용법.pdf")
         if os.path.exists(guide):
             z.write(guide, f"{TOP}/사용법.pdf")
