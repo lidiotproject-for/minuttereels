@@ -41,7 +41,7 @@ Streamlit 웹 화면(한국어), 윈도우 PC에서 `설치.bat` → `실행.bat
 | `scripts/make_china_form.py` | 공장 전달용 자재집계표 양식 생성 (빈 양식 / `--example` 예시) |
 | `scripts/make_order_doc.py` | 부자재·장식 넣는 순서 정리표 (rules.ACC_ORDER 그대로) → output/부자재_장식_순서규칙.xlsx |
 | `scripts/overwrite_update.ps1` | 다른 PC 덮어쓰기 묶음의 apply.ps1 원본: 폴더 찾기→백업→git/zip 최신→data 넣기(업체 목록은 줄 합치기, 양식·단가표는 없을 때만)→부품→pytest→완료 |
-| `scripts/make_package.py` | 배포 zip 생성 (data 포함, 로컬 전용). `--handoff` = .git 포함 개발 인수인계 zip (`이어서_작업하기.md` 참고) |
+| `scripts/make_package.py` | 배포 zip 생성 (data 포함, 로컬 전용). zip 안: 맨 바깥 `실행.bat`(scripts\run.ps1 있는 하위 폴더를 찾아 실행 → 처음엔 자동 설치) · `사용법.pdf`(data/문서) · 나머지는 `프로그램/` 폴더. `--handoff` = .git 포함 개발 인수인계 zip (`이어서_작업하기.md` 참고) |
 
 ## 실행·테스트
 ```
